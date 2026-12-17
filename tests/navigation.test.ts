@@ -3,6 +3,38 @@ import { createServer } from 'node:http';
 import { expect, test } from 'vitest';
 import { PublicClient } from '../src/network.ts';
 import { Renderer } from '../src/page-reader.ts';
+import { fixtureOperation, fixtureRenderer } from './browser-fixture.ts';
+
+test.each(['同站', '跨站', '第三跳'])('按钮异步跳转：%s', async scenario => {
+  const url = 'https://example.org/start';
+  const op = fixtureOperation('<script>location.replace("/article")</script>');
+  const get = op.get.bind(op);
+  op.get = async input => {
+    const response = await get(input);
+    if (input.endsWith('/article')) {
+      const to = scenario === '跨站' ? 'https://elsewhere.example/next' : '/next';
+      response.body = Buffer.from(`<button onclick="setTimeout(()=>location.href='${to}',5)">跳转</button>`);
+    }
+    if (input.endsWith('/next')) response.body = Buffer.from(scenario === '第三跳'
+      ? '<script>location.href="/third"</script>'
+      : '<title>下一页</title><button>展开</button>');
+    return response;
+  };
+  const renderer = fixtureRenderer(op);
+  try {
+    const result = renderer.render(url, op, 100000, await get(url), {
+      mode: 'visual', page: 1, maxImageDimension: 800, afterClick: true,
+      steps: [{page:1, button:{tag:'button', id:'', label:'跳转'}}],
+    }, async () => true);
+    if (scenario === '同站') {
+      expect(await result).toMatchObject({url:'https://example.org/next', image:{title:'下一页', buttons:[{label:'展开'}]}});
+    } else {
+      await expect(result).rejects.toMatchObject({kind:'access_denied',
+        message:expect.stringContaining(scenario === '跨站' ? '跨站' : '超过 2 次')});
+      expect(op.requests).not.toContain('/third');
+    }
+  } finally { op.close(); await renderer.stop(); }
+});
 
 test.each(['跨站', '同站后 302 跨站', '第三次跳转', '同站重定向'])('%s 的实际文档请求', async scenario => {
   const requests: string[] = [];

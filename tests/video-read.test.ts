@@ -220,6 +220,8 @@ test.each([
   ['图文', '<meta property="og:type" content="article"><article><img>正文</article>', '标题'],
   ['带推荐视频的图文', '<article>正文</article><aside><video src="clip.mp4"></video></aside>', '标题'],
   ['未登记站点的视频', '<meta property="og:type" content="video.other">', '视频'],
+  ['视频类型', '<meta property="og:type" content="VIDEO">', '视频'],
+  ['游戏类型', '<meta property="og:type" content="videogame">', '标题'],
 ])('%s 的概览按页面元数据标注标题', async (_, html, label) => {
   const { fixture, call } = setup();
   const video = 'https://clips.example/post/1';

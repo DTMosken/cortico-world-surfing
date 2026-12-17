@@ -2,7 +2,7 @@ import type { SurfingConfigSection } from './config.ts';
 import { ReadError, validatePublicUrl, type PublicResponse, type ReadOperation } from './network.ts';
 import type { Material } from './snapshots.ts';
 import { resolveVideo, textSites, videoSource, videoTextModes, type OpenVideo, type ResolvedVideo, type VideoOverview, type VideoReadOptions,
-  type VideoSource, type VideoTarget, type VideoTextMode, videoSites } from './video.ts';
+  type VideoSource, type VideoTarget, type VideoTextMode } from './video.ts';
 import { readOverview } from './video-overview.ts';
 import { frameCall } from './video-frames.ts';
 
@@ -34,15 +34,13 @@ function series(items: readonly string[], last: string): string {
 
 /** `mode` parameter of `surfing_read_video`. */
 export const videoModeParameter = { type: 'string', enum: modes,
-  description: `overview 概览（默认），${textModes.map(mode => `${mode} ${label(mode)}`).join('，')}，frames 看画面。` };
-export const videoToolDescription = `读取视频。登记站点为${videoSites.join('、')}，其他链接按落地网址识别。`
-  + '默认 overview 按可用性返回标题、作者、时长、简介、分P和可读取清单；清单列出来源支持的读取，不保证该视频有字幕。'
-  + `${series(textModes.map(label), '和')}按清单传 mode 读取。`
+  description: '默认 overview，返回可取得的标题、作者、时长、简介、分P和可读取清单。列出字幕不保证能读到。' };
+export const videoToolDescription = '读取视频概览、字幕、评论或画面。'
   + textModes.map(mode => {
     const screenshot = videoTextModes[mode].screenshot;
     return `${mode} 读${textSites(mode).join('、')}的${label(mode)}原文${screenshot ? '；' + screenshot.tool : '。'}`;
   }).join('')
-  + 'frames 尝试看点播视频画面，返回单帧或按时间排列的拼图。分P用链接中的 p，不传 part、sort、replyTo 或 cursor。'
+  + 'frames 看点播画面，默认在所选范围内均匀取 6 帧，或用 timesSec 指定时刻。多帧按时间拼图，每格标实际秒数。分P用链接中的 p。'
   + '概览、字幕和文字评论沿用原参数加 cursor 续读。';
 
 /** Additional modes available after the overview. */

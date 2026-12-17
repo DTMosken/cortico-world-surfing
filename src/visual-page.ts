@@ -1,9 +1,12 @@
 import type { Page, ElementHandle, Request } from 'playwright';
-import { ReadError } from './network.ts';
+import { ReadError, waitWithSignal } from './network.ts';
+import { inspectOverlays, type VisualOverlay } from '../dist/page-functions.mjs';
 
 export interface VisualButton { tag: string; id: string; label: string; occurrence?: number }
-export interface VisualStep { page: number; button: VisualButton }
-export interface VisualState { entry: string; steps: VisualStep[]; buttons: VisualButton[]; page: number }
+export type VisualStep = { page: number; current?: boolean } & ({ button: VisualButton } | { overlay: VisualOverlay });
+export interface VisualState {
+  entry: string; steps: VisualStep[]; buttons: VisualButton[]; overlays: VisualOverlay[]; page: number; current: boolean;
+}
 
 async function scrollArea(page: Page) {
   return page.evaluateHandle(() => {
@@ -23,22 +26,54 @@ async function scrollArea(page: Page) {
   });
 }
 
+// All waits in a read share the same cutoff, including replays of earlier steps.
+export function renderWait(deadline = Infinity) {
+  const remaining = () => Math.max(0, deadline - performance.now());
+  const cutoff = Number.isFinite(deadline) ? AbortSignal.timeout(Math.ceil(remaining())) : undefined;
+  return {
+    loading: false,
+    remaining,
+    async wait(action: () => Promise<unknown>) {
+      if (!cutoff) { await action(); return; }
+      if (cutoff.aborted || !remaining()) { this.loading = true; return; }
+      try { await waitWithSignal(action(), cutoff); }
+      catch (error) {
+        if (error !== cutoff.reason) throw error;
+        this.loading = true;
+      }
+    },
+  };
+}
+
 // A previous navigation can stay marked idle while a button's fetch is in flight.
-function watchRendering(page: Page) {
+function watchRendering(page: Page, budget: ReturnType<typeof renderWait>) {
   const pending = new Set<Request>();
   let revision = 0;
   page.on('request', request => { pending.add(request); revision++; });
   const finish = (request: Request) => { pending.delete(request); revision++; };
   page.on('requestfinished', finish);
   page.on('requestfailed', finish);
-  return async () => {
-    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  return async (afterClick = false) => {
+    // Playwright restarts the predicate in the new document if a click navigates between frames.
+    await budget.wait(async () => {
+      const painted = await page.waitForFunction(() => new Promise<boolean>(resolve =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))), undefined, { timeout: 0 });
+      await painted.dispose();
+    });
     let previous: number;
     do {
       previous = revision;
-      await page.waitForTimeout(200);
-    } while (pending.size || previous !== revision);
+      await budget.wait(() => page.waitForTimeout(afterClick ? 750 : 200));
+      if (budget.loading) return;
+    } while (pending.size || previous !== revision || (afterClick && await page.evaluate(() =>
+      document.getAnimations().some(animation => animation.playState === 'running' &&
+        Number.isFinite(animation.effect?.getComputedTiming().endTime))).catch(documentReplaced)));
   };
+}
+
+function documentReplaced(error: unknown) {
+  if (error instanceof Error && /Execution context was destroyed|Inspected target navigated/.test(error.message)) return true;
+  throw error;
 }
 
 async function screenPosition(area: ElementHandle<Element>) {
@@ -48,7 +83,7 @@ async function screenPosition(area: ElementHandle<Element>) {
   });
 }
 
-async function position(page: Page, number: number, settle: () => Promise<void>) {
+async function position(page: Page, number: number, settle: () => Promise<void>, budget: ReturnType<typeof renderWait>) {
   const area = await scrollArea(page);
   try {
     await area.evaluate(el => el.scrollTo({top: 0, behavior: 'instant'}));
@@ -59,8 +94,8 @@ async function position(page: Page, number: number, settle: () => Promise<void>)
       await area.evaluate((el, top) => el.scrollTo({ top, behavior: 'instant' }), (current - 1) * pos.height);
       await settle();
       if (current === pos.pages) {
-        await page.waitForFunction(({ el, before }) => el.scrollHeight > before, { el: area, before }, {timeout: 750})
-          .catch(error => { if (error.name !== 'TimeoutError') throw error; });
+        await budget.wait(() => page.waitForFunction(({ el, before }) => el.scrollHeight > before, { el: area, before }, {timeout: 750})
+          .catch(error => { if (error.name !== 'TimeoutError') throw error; }));
         const top = (current - 1) * pos.height;
         if (await area.evaluate((el, top) => el.scrollTop < top && el.scrollHeight > el.scrollTop + el.clientHeight + 1, top)) {
           await area.evaluate((el, top) => el.scrollTo({top, behavior: 'instant'}), top);
@@ -98,30 +133,86 @@ function inspectButtons(target: VisualButton | null) {
   return target ? null : buttons;
 }
 
-export async function captureScreen(page: Page, number: number, steps: VisualStep[], afterClick: boolean, contentReady = false) {
-  const settle = watchRendering(page);
+async function screenshot(page: Page, loading: boolean) {
+  if (!loading || await page.evaluate(() => document.fonts.status === 'loaded'))
+    return page.screenshot({ type: 'png', timeout: 0 });
+
+  // Playwright waits for document.fonts.ready even after the render deadline.
+  const session = await page.context().newCDPSession(page);
+  try {
+    const { data } = await session.send('Page.captureScreenshot', { format: 'png' });
+    return Buffer.from(data, 'base64');
+  } finally { await session.detach(); }
+}
+
+export async function captureScreen(page: Page, number: number, steps: VisualStep[], afterClick: boolean, contentReady = false,
+  budget = renderWait()) {
+  const settle = watchRendering(page, budget);
   if (!contentReady) await settle();
+  const removed: string[] = [];
+  let afterButton = false;
+  let waitForContent = true;
+  let rounds = 3;
+  async function overlays(target?: VisualOverlay) {
+    const result = await page.evaluate(inspectOverlays, { afterButton, target, waitForContent, rounds, remainingMs: budget.remaining() });
+    rounds = result.rounds;
+    if (target && !result.matched) throw new ReadError('content_unavailable', '网页遮挡层已变化，请重新查看该屏。');
+    removed.push(...result.removed);
+    if (result.removed.length) await settle();
+    if (result.timedOut) budget.loading = true;
+    waitForContent = !result.pending.some(layer => !layer.label);
+    return result.pending;
+  }
   for (const step of steps) {
-    await position(page, step.page, settle);
+    await overlays();
+    if (!step.current) {
+      await position(page, step.page, settle, budget);
+      await overlays();
+    }
+    if ('overlay' in step) {
+      await overlays(step.overlay);
+      continue;
+    }
     const handle = await page.evaluateHandle(inspectButtons, step.button);
     try {
       const el = handle.asElement();
       if (!el) throw new ReadError('content_unavailable', '网页按钮已变化，请重新查看该屏。');
-      await el.click({ timeout: 3000 });
-      await settle();
+      const animations = await el.evaluateHandle(el => {
+        const paused: Animation[] = [];
+        for (let ancestor: Element | null = el; ancestor; ancestor = ancestor.parentElement) {
+          for (const animation of ancestor.getAnimations()) {
+            if (animation.playState !== 'running' || animation.effect?.getComputedTiming().endTime !== Infinity) continue;
+            animation.pause();
+            paused.push(animation);
+          }
+        }
+        return paused;
+      });
+      try { await el.click({ timeout: 3000 }); }
+      finally {
+        // A navigation discards the old document and its paused animations.
+        await animations.evaluate(paused => paused.forEach(animation => {
+          if (animation.playState === 'paused') animation.play();
+        })).catch(documentReplaced);
+        await animations.dispose();
+      }
+      afterButton = true;
+      await settle(true);
     } finally { await handle.dispose(); }
   }
   let screen = number;
   let pos;
+  await overlays();
   if (afterClick) {
     const area = await scrollArea(page);
     try { pos = await screenPosition(area); }
     finally { await area.dispose(); }
     screen = Math.min(pos.pages, Math.ceil(pos.y / pos.height) + 1);
   } else {
-    pos = await position(page, number, settle);
+    pos = await position(page, number, settle, budget);
   }
+  const pending = await overlays();
   const buttons = await page.evaluate(inspectButtons, null) as VisualButton[];
-  return { page: screen, pages: pos.pages, y: pos.y, buttons, title: await page.title(),
-    bytes: await page.screenshot({ type: 'png', timeout: 0 }) };
+  return { page: screen, pages: pos.pages, y: pos.y, current: afterClick, buttons, removed, overlays: pending, loading: budget.loading, title: await page.title(),
+    bytes: await screenshot(page, budget.loading) };
 }

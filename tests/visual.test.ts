@@ -123,3 +123,41 @@ test('重名按钮按出现顺序重放第二个按钮', async () => {
     expect(clicked.title).toBe('2');
   } finally {await reader.stop();}
 });
+
+test('点击持续移动的按钮后截图捕捉延迟出现的结果', async () => {
+  const html = `<meta charset="utf-8"><style>
+    main { animation: float 600ms linear infinite alternate; }
+    @keyframes float { to { transform: translateY(60px); } }
+  </style>
+  <main><button onclick="setTimeout(() => this.textContent = '结果', 400)">打开</button></main>`;
+  const operation = visualOperation({ [url]: { type: 'text/html', body: html } });
+  const reader = new PageReader(fixtureRenderer(operation));
+  try {
+    const first = await reader.read(url, operation, 100000, options);
+    const clicked = await reader.read(url, operation, 100000, {
+      ...options, steps: [{ page: 1, button: first.visual!.buttons[0] }], afterClick: true,
+    });
+    expect(clicked.visual!.buttons.map(button => button.label)).toEqual(['结果']);
+    expect(clicked.image?.mime).toBe('image/png');
+  } finally { await reader.stop(); }
+});
+
+test('移动按钮同步跳转后等待新页面的有限动画结束', async () => {
+  const operation = visualOperation({
+    [url]: {type:'text/html', body:`<style>
+      button { animation: float 600ms linear infinite alternate; }
+      @keyframes float { to { transform: translateY(60px); } }
+    </style><button onclick="location.href='/next'">Next</button>`},
+    'https://example.org/next': {type:'text/html', body:`<title>Loading</title><main>Content</main>
+      <script>document.querySelector('main').animate([{opacity:0},{opacity:1}], 1200)
+        .onfinish = () => document.title='Ready';</script>`},
+  });
+  const reader = new PageReader(fixtureRenderer(operation));
+  try {
+    const clicked = await reader.read(url, operation, 100000, {
+      ...options, steps: [{ page: 1, button: {tag:'button', id:'', label:'Next'} }], afterClick: true,
+    });
+    expect(clicked.title).toBe('Ready');
+    expect(clicked.image?.mime).toBe('image/png');
+  } finally { await reader.stop(); }
+});

@@ -71,7 +71,7 @@ export function overviewFromHtml(html: string, videoDurationSec?: number): { ove
     const ogTitle = meta('meta[property="og:title"]');
     const ogDuration = [...document.querySelectorAll('meta[property="og:video:duration"], meta[property="video:duration"]')]
       .map(element => seconds(element.getAttribute('content'))).find(Boolean);
-    const videoMetadata = video || scope || /^video/i.test(meta('meta[property="og:type"]') ?? '') || ogDuration;
+    const videoMetadata = video || scope || /^video(?:\.|$)/i.test(meta('meta[property="og:type"]') ?? '') || ogDuration;
     const title = clean(video?.name) ?? ogTitle ?? item('name') ?? clean(document.querySelector('title')?.textContent);
     const authorText = authorName(video?.author) ?? clean(author?.querySelector('[itemprop="name"]')?.getAttribute('content'));
     const durationSec = seconds(video?.duration) ?? ogDuration ?? seconds(item('duration')) ?? seconds(videoDurationSec);

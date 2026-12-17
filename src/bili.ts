@@ -74,9 +74,8 @@ export function biliCommentsKey(input: BiliCommentsInput): string {
     throw new ReadError('invalid_input', '评论排序为 hot 或 time。');
   if (input.root !== undefined && (typeof input.root !== 'string' || !/^[1-9][0-9]{0,19}$/.test(input.root)))
     throw new ReadError('invalid_input', 'root 需为评论回执中的 rpid 字符串。');
-  if (input.root && input.sort !== undefined)
-    throw new ReadError('invalid_input', '读取楼中楼时不指定 sort。');
-  return 'comments:' + biliKey(input) + ':' + (input.sort ?? 'hot') + ':' + (input.root ?? '');
+  const sort = input.root ? 'hot' : input.sort ?? 'hot';
+  return 'comments:' + biliKey(input) + ':' + sort + ':' + (input.root ?? '');
 }
 
 function count(value: unknown): number {
