@@ -4,10 +4,16 @@ import { JSDOM } from 'jsdom';
 import { SURFING_DEFAULTS, type SurfingConfigSection } from './config.ts';
 import { ReadError, validatePublicUrl, type ReadOperation } from './network.ts';
 import type { Material, Unit } from './snapshots.ts';
+import type { VideoMatch, VideoOverview } from './video.ts';
 
 const MIXIN_ORDER = [46,47,18,2,53,8,23,32,15,50,10,31,58,3,45,35,27,43,5,49,33,9,42,19,29,28,14,39,12,38,41,13,37,48,7,16,24,55,40,61,26,17,0,1,60,51,30,4,22,25,54,21,56,59,6,63,57,62,11,36,20,34,44,52];
 const API = 'https://api.bilibili.com';
 const videoHosts = new Set(['bilibili.com', 'www.bilibili.com', 'm.bilibili.com']);
+const bvidPattern = 'BV[0-9A-Za-z]{10}';
+const bvidFormat = new RegExp(`^${bvidPattern}$`);
+const videoIdPattern = String.raw`${bvidPattern}|av\d+`;
+const videoPath = new RegExp(`^/(?:zh-Hans/)?video/(${videoIdPattern})/?$`);
+const bareVideoId = new RegExp(`^(?:${videoIdPattern})$`);
 export interface BiliInput { bvid?: string; aid?: number; cid?: number; url?: string }
 export interface BiliCommentsInput extends BiliInput { sort?: 'hot' | 'time'; root?: string }
 interface WbiImages { img_url: string; sub_url: string }
@@ -28,7 +34,7 @@ function id(value: unknown, name: string, kind: 'invalid_input' | 'protocol_erro
 export function validateBiliInput(input: BiliInput): void {
   if (input.bvid === undefined && input.aid === undefined && input.url === undefined)
     throw new ReadError('invalid_input', '提供 BV、aid 或视频 URL 即可读取；cid 不能单独定位稿件。');
-  if (input.bvid !== undefined && (typeof input.bvid !== 'string' || !/^BV[0-9A-Za-z]{10}$/.test(input.bvid)))
+  if (input.bvid !== undefined && (typeof input.bvid !== 'string' || !bvidFormat.test(input.bvid)))
     throw new ReadError('invalid_input', 'BV号格式无效。');
   if (input.aid !== undefined) id(input.aid, 'aid');
   if (input.cid !== undefined) id(input.cid, 'cid');
@@ -36,6 +42,26 @@ export function validateBiliInput(input: BiliInput): void {
     const url = validatePublicUrl(input.url);
     if (!(videoHosts.has(url.hostname) || url.hostname === 'b23.tv')) throw new ReadError('invalid_input', '需要 B站视频链接或 b23.tv 短链。');
   }
+}
+export const biliVideoHosts: readonly string[] = [...videoHosts];
+export function biliMatch(videoId: string, page?: number): VideoMatch {
+  return page ? { id: videoId, page, url: `https://www.bilibili.com/video/${videoId}/?p=${page}` }
+    : { id: videoId, url: `https://www.bilibili.com/video/${videoId}/` };
+}
+/** BV号 or `av` ID of a video page URL on a Bilibili host. */
+export function biliVideoId(url: URL): string | undefined {
+  return videoHosts.has(url.hostname) ? url.pathname.match(videoPath)?.[1] : undefined;
+}
+/** Video page URL on a Bilibili host; an invalid `?p=` is an input error. */
+export function matchBiliUrl(url: URL): VideoMatch | undefined {
+  const videoId = biliVideoId(url);
+  if (!videoId) return;
+  const pages = url.searchParams.getAll('p');
+  if (pages.length > 1 || (pages.length && !/^\d+$/.test(pages[0]))) throw new ReadError('invalid_input', '分P编号无效。');
+  return biliMatch(videoId, pages.length ? id(Number(pages[0]), '分P编号') : undefined);
+}
+export function matchBiliId(text: string): VideoMatch | undefined {
+  return bareVideoId.test(text) ? biliMatch(text) : undefined;
 }
 export function biliKey(input: BiliInput): string {
   validateBiliInput(input);
@@ -127,28 +153,24 @@ export class BiliClient {
         url = validatePublicUrl(response.url);
       }
       if (!videoHosts.has(url.hostname)) throw new ReadError('invalid_input', '短链没有指向 B站视频。');
-      const match = url.pathname.match(/^\/video\/(BV[0-9A-Za-z]{10}|av\d+)\/?$/);
+      const match = matchBiliUrl(url);
       if (!match) throw new ReadError('invalid_input', '该 B站链接不是可读取的视频地址。');
-      if (match[1].startsWith('BV')) {
-        if (bvid && bvid !== match[1]) throw new ReadError('invalid_input', 'BV号与 URL 指向不同视频。');
-        bvid = match[1];
+      if (match.id.startsWith('BV')) {
+        if (bvid && bvid !== match.id) throw new ReadError('invalid_input', 'BV号与 URL 指向不同视频。');
+        bvid = match.id;
       } else {
-        const parsedAid = id(Number(match[1].slice(2)), 'URL 中的 aid');
+        const parsedAid = id(Number(match.id.slice(2)), 'URL 中的 aid');
         if (aid && aid !== parsedAid) throw new ReadError('invalid_input', 'aid 与 URL 指向不同视频。');
         aid = parsedAid;
       }
-      const page = url.searchParams.get('p');
-      if (page !== null) {
-        if (!/^\d+$/.test(page) || url.searchParams.getAll('p').length !== 1) throw new ReadError('invalid_input', '分P编号无效。');
-        requestedPage = id(Number(page), '分P编号');
-      }
+      requestedPage = match.page;
     }
     const params: Record<string, string | number> = bvid ? { bvid } : { aid: aid! };
     const result = await this.json(operation, await this.signed(operation, '/x/web-interface/wbi/view', params), host => host === 'api.bilibili.com');
     const metadata = object(result.data);
     const actualAid = id(metadata.aid, 'aid', 'protocol_error');
     const actualBvid = text(metadata.bvid);
-    if (!/^BV[0-9A-Za-z]{10}$/.test(actualBvid)) throw new ReadError('protocol_error', '平台响应缺少有效 BV号。');
+    if (!bvidFormat.test(actualBvid)) throw new ReadError('protocol_error', '平台响应缺少有效 BV号。');
     if ((aid && aid !== actualAid) || (bvid && bvid !== actualBvid)) throw new ReadError('invalid_input', '提供的稿件标识不一致。');
     if (!Array.isArray(metadata.pages)) throw new ReadError('protocol_error', '平台没有返回分P目录。');
     const parts: Part[] = metadata.pages.map((value: unknown) => {
@@ -172,6 +194,16 @@ export class BiliClient {
       scope: { bvid: actualBvid, aid: actualAid, author: text(object(metadata.owner).name) },
       units: [{ kind: 'text', text: (description || '该视频简介为空。') + '\n\n' },
         ...parts.map(part => ({ kind: 'part' as const, value: { page: part.page, cid: part.cid, title: part.part } }))] };
+  }
+
+  async overview(input: BiliInput, operation: ReadOperation): Promise<VideoOverview> {
+    const { metadata, parts } = await this.video(input, operation);
+    const description = text(metadata.desc);
+    const duration = metadata.duration;
+    return { title: text(metadata.title), author: text(object(metadata.owner).name),
+      ...(typeof duration === 'number' && Number.isFinite(duration) && duration > 0 ? { durationSec: duration } : {}),
+      ...(description ? { description } : {}),
+      ...(parts.length > 1 ? { parts: parts.map(part => ({ page: part.page, title: part.part, durationSec: part.duration })) } : {}) };
   }
 
   async readComments(input: BiliCommentsInput, position: number, operation: ReadOperation): Promise<Material> {
@@ -297,20 +329,25 @@ export class BiliClient {
     const dom = new JSDOM('<!doctype html><body></body>');
     const decodeTitle = (title: string) => { dom.window.document.body.innerHTML = title; return dom.window.document.body.textContent ?? ''; };
     try {
-      const units: Unit[] = data.result.map((entry: unknown) => {
+      // Results may include other entry types, such as paid courses (`ketang`) without a BV号.
+      const units: Unit[] = data.result.flatMap((entry: unknown) => {
         const video = object(entry);
+        if (video.type !== undefined && video.type !== 'video') return [];
         const bvid = text(video.bvid);
-        if (!/^BV[0-9A-Za-z]{10}$/.test(bvid)) throw new ReadError('protocol_error', '搜索结果缺少可用 BV号。');
-        return { kind: 'result', value: { bvid, aid: id(video.aid, 'aid', 'protocol_error'), title: decodeTitle(text(video.title)),
-          author: text(video.author), duration: text(video.duration) } };
+        if (!bvidFormat.test(bvid)) throw new ReadError('protocol_error', '搜索结果缺少可用 BV号。');
+        return [{ kind: 'result', value: { bvid, aid: id(video.aid, 'aid', 'protocol_error'), title: decodeTitle(text(video.title)),
+          author: text(video.author), duration: text(video.duration) } }];
       });
       const totalPages = Number(data.numPages ?? data.num_pages ?? 1);
       return { kind: 'search', key: 'search:' + query, source: 'https://search.bilibili.com/all?keyword=' + encodeURIComponent(query),
         title: 'B站视频搜索', scope: { kind: 'video-search', query, page }, units,
-        nextBatch: units.length && Number.isSafeInteger(totalPages) && page < totalPages ? page + 1 : undefined };
+        nextBatch: data.result.length && Number.isSafeInteger(totalPages) && page < totalPages ? page + 1 : undefined };
     } finally { dom.window.close(); }
   }
 }
+
+/** The process-wide client; reads and searches share its signing key cache. */
+export const biliClient = new BiliClient();
 
 /** Independent protobuf reader; protocol facts and URL constants follow the Bilibili web player. */
 

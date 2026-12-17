@@ -95,3 +95,31 @@ test('无效 PDF 返回格式错误，取消截图会终止浏览器上下文', 
     await expect(reading).rejects.toThrow();
   } finally { await reader.stop(); }
 });
+
+test('内层画布能跨屏，并等待滚动后追加的下一屏', async () => {
+  const html = `<style>*{margin:0}main{height:100vh;overflow:auto}canvas{display:block}</style>
+    <main><canvas height="600"></canvas><canvas height="600"></canvas></main>
+    <script>document.querySelector('main').addEventListener('scroll', e => {
+      setTimeout(() => e.target.insertAdjacentHTML('beforeend','<canvas height="600" style="background:blue"></canvas>'), 250);
+    }, {once:true})</script>`;
+  const operation = visualOperation({[url]: {type:'text/html',body:html}});
+  const reader = new PageReader(fixtureRenderer(operation));
+  try {
+    const result = await reader.read(url, operation, 100000, {...options,page:3});
+    expect(result.scope).toMatchObject({page:3,pages:3,y:1200});
+    expect(result.image?.name).toBe('screen-3.png');
+  } finally { await reader.stop(); }
+});
+
+test('重名按钮按出现顺序重放第二个按钮', async () => {
+  const url = 'https://example.org/buttons';
+  const op = visualOperation({[url]:{type:'text/html',body:'<button onclick="document.title=1">回复</button><button onclick="document.title=2">回复</button>'}});
+  const reader = new PageReader(fixtureRenderer(op));
+  try {
+    const first = await reader.read(url,op,100000,options);
+    const second = first.visual!.buttons[1];
+    expect(second.occurrence).toBe(2);
+    const clicked = await reader.read(url,op,100000,{...options,steps:[{page:1,button:second}],afterClick:true});
+    expect(clicked.title).toBe('2');
+  } finally {await reader.stop();}
+});

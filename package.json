@@ -2,7 +2,7 @@
   "name": "cortico-world-surfing",
   "version": "0.4.2",
   "type": "module",
-  "description": "读取公开网页正文、网页截图、图片直链与 PDF 页面，以及B站视频简介、字幕和评论。支持B站、贴吧与百科站点搜索、缩写释义、分段续读。",
+  "description": "读取公开网页正文、网页截图、图片直链与 PDF 页面，以及视频概览、B站字幕和视频评论。支持B站、贴吧与百科站点搜索、缩写释义、分段续读。",
   "author": "DTMosken",
   "license": "MIT",
   "keywords": [
@@ -56,7 +56,8 @@
     "ipaddr.js": "2.5.0",
     "jsdom": "27.4.0",
     "pdfjs-dist": "5.4.296",
-    "playwright": "1.63.0"
+    "playwright": "1.63.0",
+    "tldts": "7.4.16"
   },
   "devDependencies": {
     "@types/jsdom": "^27.0.0",

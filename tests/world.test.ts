@@ -17,18 +17,20 @@ import { itemText, type ContextRecord } from 'cortico/protocol/open-responses/co
 import type { WorldContext } from 'cortico/world.ts';
 import { SURFING } from '../src/definition.ts';
 import { SurfingWorld } from '../src/world.ts';
+import { PageReader } from '../src/page-reader.ts';
 import { SURFING_CONFIG_GROUPS, SURFING_DEFAULTS, type SurfingConfigSection } from '../src/config.ts';
 import { estimateTokens } from '../src/snapshots.ts';
 import { PublicClient, validatePublicUrl, waitWithSignal, type NetworkLimits } from '../src/network.ts';
 import { PlatformFixture, receipt } from './platform-fixture.ts';
 import { pdfFixture, png, visualOperation } from './visual-fixture.ts';
+import { fixtureRenderer } from './browser-fixture.ts';
 
 class FixtureClient extends PublicClient {
   constructor(readonly fixture: PlatformFixture) { super(); }
   override operation(limits: NetworkLimits, parent?: AbortSignal) {
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal,AbortSignal.timeout(limits.requestTimeoutMs),...(parent?[parent]:[])]);
-    return {signal,downloadedBytes:0,close:()=>controller.abort(),connect:()=>this.fixture.connect(),accountBytes:(bytes:number)=>this.fixture.accountBytes(bytes),postJson:(url:string,payload:unknown,allowHost:(hostname:string)=>boolean)=>waitWithSignal(this.fixture.postJson(url,payload,allowHost),signal),get:(url:string,options?:import('../src/network.ts').GetOptions)=>waitWithSignal(this.fixture.get(url,options),signal)};
+    return {signal,downloadedBytes:0,close:()=>controller.abort(),useVisualLimit:()=>this.fixture.useVisualLimit(),connect:()=>this.fixture.connect(),accountBytes:(bytes:number)=>this.fixture.accountBytes(bytes),postJson:(url:string,payload:unknown,allowHost:(hostname:string)=>boolean)=>waitWithSignal(this.fixture.postJson(url,payload,allowHost),signal),get:(url:string,options?:import('../src/network.ts').GetOptions)=>waitWithSignal(this.fixture.get(url,options),signal)};
   }
 }
 function result(outcome: Awaited<ReturnType<ReturnType<SurfingWorld['tools']>[number]['handler']>>) {
@@ -40,6 +42,30 @@ function context(): WorldContext<SurfingConfigSection> {
     botDir: '.', packageDir: '.', dataDir: '.', repoRoot: '.', secret() { throw new Error('anonymous world must not read credentials'); },
     storeSecret() { throw new Error('credentials must not be stored'); }, persist() {}, async restart() {} };
 }
+
+test('短视频评论沿用参数加 cursor 取得下一批，重读同一游标复用回执', async () => {
+  const video = '1234567890123456789';
+  const data = (text: string, more: number) => ({type:'application/json',body:JSON.stringify({
+    status_code:0, comments:[{text}], has_more:more, cursor:20,
+  })});
+  const list = 'https://www.tiktok.com/api/comment/list/?aid=1988&aweme_id=' + video;
+  const op = visualOperation({[list+'&cursor=0&count=20']:data('第一批',1),[list+'&cursor=20&count=20']:data('第二批',0)});
+  class Client extends PublicClient { override operation() { return op; } }
+  const world = new SurfingWorld(context(),new Client());
+  const tool = world.tools().find(x => x.name === 'surfing_read_video')!;
+  const read = async (args:Record<string,unknown>) => result(await tool.handler(args,{role:'test',log:{} as never}));
+  try {
+    const target = {video:'https://www.tiktok.com/@example/video/'+video, mode:'comments'};
+    const first = await read(target);
+    expect(first.text.startsWith(`视频评论：TikTok\n链接：https://www.tiktok.com/@example/video/${video}\n\n用户：第一批`)).toBe(true);
+    const args = {...target,cursor:first.nextCursor};
+    const second = await read(args);
+    expect(second.text).toContain('第二批');
+    expect(second.nextCursor).toBeUndefined();
+    expect(await read(args)).toEqual(second);
+    expect(op.requests).toHaveLength(2);
+  } finally { await world.stop(); }
+});
 
 test('视觉工具回执携带图片，PDF pageRef 翻页复用原件且不改变旧回执', async () => {
   const url = 'https://example.org/document.pdf';
@@ -71,9 +97,42 @@ test('视觉工具回执携带图片，PDF pageRef 翻页复用原件且不改�
   } finally { await world.stop(); }
 });
 
+test('按钮打开的固定对话框留在截图里，关闭键列入按钮清单，用 pageRef 和 buttonId 点击后关闭', async () => {
+  const url = 'https://example.org/dialog';
+  const html = `<meta charset="utf-8"><title>首页</title><style>body{margin:0}
+    .mask{position:fixed;inset:0;background:rgba(0,0,0,.5)} .box{position:absolute;left:200px;top:150px;width:400px;height:300px;background:#fff}</style>
+    <button onclick="document.querySelector('.mask').hidden = false; document.title = '对话框'">打开对话框</button>
+    <div class="mask" hidden><div class="box"><button aria-label="关闭" onclick="this.closest('.mask').remove(); document.title = '已关闭'">x</button></div></div>`;
+  const operation = visualOperation({ [url]: { type: 'text/html', body: html } });
+  class VisualClient extends PublicClient { override operation() { return operation; } }
+  const world = new SurfingWorld(context(), new VisualClient());
+  Reflect.set(world, 'pages', new PageReader(fixtureRenderer(operation)));
+  const tool = world.tools()[0];
+  const call = { role: 'test', log: {} as never };
+  const invoke = async (args: Record<string, unknown>) => {
+    const out = await tool.handler(args, call);
+    if (typeof out === 'string') throw new Error('Expected image outcome');
+    expect(out.failed, out.text).toBeUndefined();
+    expect(out.blobs).toHaveLength(1);
+    return out;
+  };
+  try {
+    const first = await invoke({ url, mode: 'visual' });
+    expect(first.text).toContain('[B1] 打开对话框');
+    const opened = await invoke({ pageRef: receipt(first.text).pageRef, buttonId: 'B1' });
+    expect(opened.text).toContain('网页：对话框');
+    expect(opened.text).toContain('[B1] 关闭');
+    expect(opened.text).not.toContain('打开对话框');
+    const closed = await invoke({ pageRef: receipt(opened.text).pageRef, buttonId: 'B1' });
+    expect(closed.text).toContain('网页：已关闭');
+    expect(closed.text).toContain('[B1] 打开对话框');
+    expect(closed.text).not.toContain('[B1] 关闭');
+  } finally { await world.stop(); }
+});
+
 test('独立 World 无需凭证即可提供工具和可调配置', () => {
   const world = new SurfingWorld(context());
-  expect(world.tools().map(x=>x.name)).toEqual(['surfing_read_page','surfing_read_bili','surfing_search_bili','surfing_search_all']);
+  expect(world.tools().map(x=>x.name)).toEqual(['surfing_read_page','surfing_read_bili','surfing_search_bili','surfing_search_all','surfing_read_video']);
   const fields = SURFING_CONFIG_GROUPS.flatMap(group => Object.keys(group.schema.properties));
   expect(fields).toContain('worlds.surfing.reading.maxResponseEstimatedTokens');
   expect(fields).toContain('worlds.surfing.bili.maxSubtitleRetries');
@@ -360,7 +419,7 @@ class PageFixtureClient extends PublicClient {
   constructor(private readonly html: Record<string, string>) { super(async () => [{ address: '127.0.0.1', family: 4 }]); }
   override operation(limits: NetworkLimits, parent?: AbortSignal) {
     const guarded = super.operation(limits, parent);
-    return { signal: guarded.signal, downloadedBytes: 0, close: () => guarded.close(), connect: guarded.connect.bind(guarded), accountBytes: guarded.accountBytes.bind(guarded), postJson: guarded.postJson.bind(guarded), get: async (input: string) => {
+    return { signal: guarded.signal, downloadedBytes: 0, close: () => guarded.close(), connect: guarded.connect.bind(guarded), accountBytes: guarded.accountBytes.bind(guarded), useVisualLimit: guarded.useVisualLimit.bind(guarded), postJson: guarded.postJson.bind(guarded), get: async (input: string) => {
       const url = validatePublicUrl(input);
       if (url.hostname !== 'example.org') return guarded.get(input);
       this.requests.push(url.pathname);
@@ -441,4 +500,20 @@ test('统一网页入口拒绝打开链接与续读参数混用，不请求目�
     const replay = result(await read.handler({ pageRef: page.pageRef }, call));
     expect(replay).toEqual(page);
   } finally { await world.stop(); }
+});
+
+test('有文字评论读取器时读取失败照实报错，不改用截图', async () => {
+  class Failing extends PublicClient { override operation() {
+    const op = visualOperation({});
+    op.get = async url => ({ url, status: 403, headers: {}, body: Buffer.alloc(0) });
+    return op;
+  } }
+  const failing = new SurfingWorld(context(), new Failing());
+  const video = failing.tools().find(x => x.name === 'surfing_read_video')!;
+  try {
+    const failure = result(await video.handler({ video: 'https://www.tiktok.com/@user/video/7300000000000000001', mode: 'comments' },
+      { role: 'test', log: {} as never }));
+    expect(failure.failed).toBe(true); expect(failure.text).toBe('[tool failed] TikTok 未提供公开评论。');
+    expect(failure.text).not.toContain('pageRef');
+  } finally { await failing.stop(); }
 });

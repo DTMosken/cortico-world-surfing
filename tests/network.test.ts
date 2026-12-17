@@ -100,3 +100,25 @@ test('postJson 复用站点范围、地址核验和下载上限', () => withPost
   expect(seen).toEqual([]);
   await expect(loopback().operation(local).postJson(`${url}/large`, {}, anyHost)).rejects.toMatchObject({ kind: 'source_limit' });
 }));
+
+test('切换截图上限后累计下载量改按截图上限检查；未配置截图上限时保持普通上限', () => {
+  const client = new PublicClient(async () => []);
+  const switched = client.operation({ requestTimeoutMs: 1000, maxDownloadBytes: 100, maxVisualDownloadBytes: 300 });
+  switched.accountBytes(100);
+  switched.useVisualLimit();
+  switched.accountBytes(200);
+  expect(() => switched.accountBytes(1)).toThrow(expect.objectContaining({ kind: 'source_limit' }));
+  const plain = client.operation({ requestTimeoutMs: 1000, maxDownloadBytes: 100 });
+  plain.useVisualLimit();
+  expect(() => plain.accountBytes(101)).toThrow(expect.objectContaining({ kind: 'source_limit' }));
+  const unswitched = client.operation({ requestTimeoutMs: 1000, maxDownloadBytes: 100, maxVisualDownloadBytes: 300 });
+  expect(() => unswitched.accountBytes(101)).toThrow(expect.objectContaining({ kind: 'source_limit' }));
+  for (const operation of [switched, plain, unswitched]) operation.close();
+});
+
+test('截图上限小于普通上限时，切换当下按截图上限检查已下载量', () => {
+  const operation = new PublicClient(async () => []).operation({ requestTimeoutMs: 1000, maxDownloadBytes: 300, maxVisualDownloadBytes: 100 });
+  operation.accountBytes(200);
+  expect(() => operation.useVisualLimit()).toThrow(expect.objectContaining({ kind: 'source_limit' }));
+  operation.close();
+});

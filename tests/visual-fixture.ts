@@ -23,11 +23,13 @@ export function pdfFixture(): Buffer {
   return Buffer.from(text);
 }
 
+/** `visualFrom` is the number of requests sent before `useVisualLimit`, when it was called. */
 export function visualOperation(responses: Record<string, { body: Buffer | string; type: string }>, signal = new AbortController().signal) {
   const requests: string[] = [];
   let downloadedBytes = 0;
-  const operation: ReadOperation & { requests: string[] } = {
+  const operation: ReadOperation & { requests: string[]; visualFrom?: number } = {
     signal, requests, get downloadedBytes() { return downloadedBytes; }, close() {},
+    useVisualLimit() { operation.visualFrom ??= requests.length; },
     accountBytes(bytes) { downloadedBytes += bytes; },
     async connect(): Promise<never> { throw new Error('Unexpected fixture connection'); },
     async postJson() { throw new Error('No POST in visual fixtures'); },

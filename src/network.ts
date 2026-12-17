@@ -21,7 +21,10 @@ export function asReadError(error: unknown): ReadError {
   return new ReadError('network_error', '读取失败，未取得可用内容。');
 }
 
-export interface NetworkLimits { requestTimeoutMs: number; maxDownloadBytes: number; proxyCompatibility?: boolean; customProxyRanges?: string }
+export interface NetworkLimits {
+  requestTimeoutMs: number; maxDownloadBytes: number; maxVisualDownloadBytes?: number;
+  proxyCompatibility?: boolean; customProxyRanges?: string;
+}
 export interface Address { address: string; family: number }
 export type Resolver = (hostname: string) => Promise<Address[]>;
 export interface PublicResponse { url: string; status: number; headers: Record<string, string>; body: Buffer }
@@ -36,6 +39,8 @@ export interface ReadOperation {
   postJson(url: string, payload: unknown, allowHost: (hostname: string) => boolean): Promise<PublicResponse>;
   connect(url: string): Promise<Socket>;
   accountBytes(bytes: number): void;
+  /** Checks the total downloaded by this read against `maxVisualDownloadBytes`, now and from now on. */
+  useVisualLimit(): void;
   close(): void;
 }
 
@@ -108,17 +113,24 @@ class Operation implements ReadOperation {
   private readonly proxyRanges: AddressRange[];
   readonly signal: AbortSignal;
   downloadedBytes = 0;
+  private maxDownloadBytes: number;
 
   constructor(private readonly resolve: Resolver, private readonly limits: NetworkLimits, parent?: AbortSignal) {
     this.signal = AbortSignal.any([this.controller.signal, AbortSignal.timeout(limits.requestTimeoutMs), ...(parent ? [parent] : [])]);
     this.proxyRanges = limits.proxyCompatibility ? [...commonProxyRanges(), ...parseAddressRanges(limits.customProxyRanges ?? '')] : [];
+    this.maxDownloadBytes = limits.maxDownloadBytes;
   }
 
   close(): void { this.controller.abort(); }
 
+  useVisualLimit(): void {
+    this.maxDownloadBytes = this.limits.maxVisualDownloadBytes ?? this.limits.maxDownloadBytes;
+    this.accountBytes(0);
+  }
+
   accountBytes(bytes: number): void {
     this.downloadedBytes += bytes;
-    if (this.downloadedBytes > this.limits.maxDownloadBytes)
+    if (this.downloadedBytes > this.maxDownloadBytes)
       throw new ReadError('source_limit', '单次读取的下载量已触及配置上限。');
   }
 

@@ -1,0 +1,36 @@
+{
+ "__DEFAULT_SCOPE__": {
+  "webapp.app-context": {
+   "language": "en"
+  },
+  "webapp.video-detail": {
+   "itemInfo": {
+    "itemStruct": {
+     "id": "7000000000000000001",
+     "desc": "Example caption 😍 #foryoupage",
+     "createTime": "1564000000",
+     "video": {
+      "id": "7000000000000000001",
+      "height": 1024,
+      "width": 576,
+      "duration": 10,
+      "ratio": "720p"
+     },
+     "author": {
+      "id": "6000000000000000001",
+      "uniqueId": "example_user",
+      "nickname": "Example Author"
+     },
+     "stats": {
+      "diggCount": 100,
+      "shareCount": 2,
+      "commentCount": 3,
+      "playCount": 4000
+     }
+    }
+   },
+   "statusCode": 0,
+   "statusMsg": "ok"
+  }
+ }
+}

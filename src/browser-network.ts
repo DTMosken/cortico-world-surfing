@@ -3,13 +3,20 @@ import { ReadError, type ReadOperation } from './network.ts';
 
 /** The browser belongs to one read; response interception includes nested and shared Workers. */
 export async function attachBrowserNetwork(browser: Browser, operation: ReadOperation,
-  onError: (error: ReadError) => void): Promise<void> {
+  onError: (error: ReadError) => void, checkDocumentRedirect?: (url: string) => void): Promise<void> {
   const session = await browser.newBrowserCDPSession();
   let closed = false;
   let failed = false;
   browser.once('disconnected', () => { closed = true; });
   session.on('Fetch.requestPaused', event => {
     void (async () => {
+      if (!event.responseStatusCode && !event.responseErrorReason && event.request.method !== 'GET') {
+        await session.send('Fetch.failRequest', {requestId: event.requestId, errorReason: 'BlockedByClient'});
+        return;
+      }
+      // Playwright routes see only the first request of an HTTP redirect chain.
+      if (event.resourceType === 'Document' && event.redirectedRequestId && !event.responseStatusCode)
+        checkDocumentRedirect?.(event.request.url);
       if (event.responseErrorReason || !event.responseStatusCode
         || [204, 205, 301, 302, 303, 304, 307, 308].includes(event.responseStatusCode)) {
         await session.send('Fetch.continueRequest', { requestId: event.requestId });
@@ -36,12 +43,12 @@ export async function attachBrowserNetwork(browser: Browser, operation: ReadOper
       });
     })().catch(async error => {
       if (closed || failed || operation.signal.aborted) return;
-      if (error instanceof ReadError && error.kind === 'source_limit') {
+      if (error instanceof ReadError) {
         failed = true;
         onError(error);
       }
       await session.send('Fetch.failRequest', { requestId: event.requestId, errorReason: 'Aborted' }).catch(() => {});
     });
   });
-  await session.send('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Response' }] });
+  await session.send('Fetch.enable', { patterns: [{urlPattern: '*', requestStage: 'Request'}, {urlPattern: '*', requestStage: 'Response'}] });
 }
