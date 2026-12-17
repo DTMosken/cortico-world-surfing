@@ -1,18 +1,16 @@
 <!-- Owner: package.json, src/definition.ts, src/world.ts, src/ENV_PROMPT.md, src/network.ts, src/bili.ts, src/sites.ts, src/microlink.ts, src/browser-install.ts, src/browser-proxy.ts, src/browser-network.ts, src/page-reader.ts, src/pdf-reader.ts, src/snapshots.ts, src/webui/client.ts, scripts/install-browser.mjs -->
 # 网上冲浪
 
-让 Cortico 阅读公开网页、B站视频简介、字幕和评论，在 B站、贴吧和百科中查找材料，查询字母或数字缩写的候选释义，并根据读到的内容回答问题。发送链接或BV号即可使用，B站读取均使用匿名请求。
+让 Cortico 阅读公开网页、视频概览、B站字幕和视频评论，在 B站、贴吧和百科中查找材料，查询字母或数字缩写的候选释义，并根据读到的内容回答问题。发送链接或BV号即可使用，视频读取均使用匿名请求。
 
 ## 能做什么
 
 - **阅读网页**：打开你发来的链接、分享卡片链接或网页搜索结果，提取正文；可沿正文中的编号链接打开相关页面，长文章可以继续读。
 - **视觉读取**：网页截图、PNG/JPEG/WebP/GIF 图片直链、PDF 按页查看。图片通过 Core 附件传给当前模型，需要供应商启用图像输入。
-- **阅读B站视频**：读取人工或AI字幕，保留时间范围，支持视频分P和 b23.tv 短链。
-- **阅读简介和评论**：读取视频简介、分P目录、热门或最新评论，以及指定评论的楼中楼回复。
+- **阅读视频**：读取 B站、YouTube、TikTok、抖音和其他视频页的标题、简介等概览；B站可读人工或AI字幕，保留时间范围，支持分P和 b23.tv 短链。
+- **阅读评论**：B站、TikTok、抖音返回评论原文，B站可选热门或最新排序并读取楼中楼回复；YouTube 和其他视频页以页面截图查看评论。
 - **搜索视频**：按关键词查找视频，也可以搜索“关键词 梗知识”来了解梗或概念。
 - **站点搜索**：同时查 B站、贴吧、萌娘百科和百度百科，并查询字母或数字缩写的候选释义，返回短材料和可继续打开的编号。通用网页搜索不在此范围，由模型已有的网页搜索工具处理。
-
-可与 learn 学习扩展配合，将读到的梗或概念交给学习工具记录。
 
 ## 安装与配置
 
@@ -60,16 +58,50 @@ L1 宿主可调用全部阅读工具；读取受单次超时与 `stop()` 取消�
 ## 使用示例
 
 - “看看BV12345abc，讲了什么。”
+- “这个抖音视频下面的评论都在说什么？”
 - “去B站搜一下‘破防’，读完解释这个梗。”
 - “打开这个网页链接，看看文中的条件。”
 - “继续读刚才那篇文章。”
 - “打开文章里的安装指南，看看配置要求。”
 
-QQ 分享卡片中的来源、标题和链接会进入消息正文。需要阅读时可直接使用卡片链接：B站视频支持 b23.tv 短链，无需另补 BV号；其他公开网页链接按网页阅读。
+QQ 分享卡片中的来源、标题和链接会进入消息正文。需要阅读时可直接使用卡片链接：B站视频支持 b23.tv 短链，无需另补 BV号；TikTok 和抖音的分享短链也可直接读取；其他公开网页链接按网页阅读。
 
 明确要求查找视频并提供关键词时，会搜索候选；仅模糊提到某个视频时不会自动搜索。
 
-## 简介与评论
+## 读取视频
+
+`surfing_read_video` 的 `video` 可为视频链接、分享短链或 B站 BV号。已登记的站点为 B站、YouTube、TikTok 和抖音；其他链接先请求一次，按落地网址识别站点，未登记的页面按页面信息读取概览。`mode` 默认为 `overview`：
+
+```js
+surfing_read_video({ video: "https://www.bilibili.com/video/BVxxxxxxxxxx/" })
+```
+
+```text
+视频：“破防”是什么意思？
+B站；作者：示例UP主；时长：2:35
+链接：https://www.bilibili.com/video/BVxxxxxxxxxx/
+
+可读取：
+- 字幕（文字）：surfing_read_video，mode: subtitles
+- 评论（文字）：surfing_read_video，mode: comments
+- 页面截图：surfing_read_page，mode: visual
+
+简介：
+从游戏语境到日常表达，聊聊“破防”的几种用法。
+```
+
+标题、作者、时长、简介和分P按来源能取得的内容返回，取不到的行省略；有多个分P时字幕项注明用 `part` 选分P。“可读取”列出该来源支持的读取方式，列出字幕不代表这个视频有字幕。
+
+- `mode: "subtitles"` 读 B站字幕，`part` 是从 1 开始的分P序号，省略时按链接中的 `p` 或第1P。
+- `mode: "comments"` 读评论。B站、TikTok、抖音返回评论原文；B站可传 `sort: "time"` 看最新评论，或传 `replyTo` 读某条评论的回复，两者不同时传。抖音评论在本机 Headless Shell 中打开视频页读取，实测每次约 40 秒、下载约 30 MiB。
+- YouTube 和其他视频页的 `comments` 返回页面截图，回执注明“此来源以页面截图查看评论”。翻屏、点按钮和续读截图里的文字，用回执的 `pageRef` 调 `surfing_read_page`，例如 `surfing_read_page({ pageRef, page: 2 })`、`surfing_read_page({ pageRef, buttonId: "B1" })`。截图不接受 `part`、`sort`、`replyTo`。
+- 读取器出错时回执给出原因，不改返回截图。
+
+概览、字幕和文字评论的回执带 `cursor` 时，沿用原 `video`、`mode`、`part`、`sort`、`replyTo` 加 `cursor` 续读。已缓存的文字直接返回，不再请求网站；需要下一批评论时，按第一次读到的视频请求，分享链接之后改指别的视频也不受影响。
+
+`surfing_read_page` 读 B站、YouTube、TikTok、抖音的视频链接时，`auto` 和 `text` 返回同样的概览，回执带 `pageRef`，续读用 `{ pageRef, cursor }`；这两种模式下传大于 1 的 `page` 报页码错误。`visual`、单独传 `page` 和 `buttonId` 返回截图。
+
+## B站简介与评论
 
 `surfing_read_bili` 用 `mode` 选择材料，每次读取一种。目标均可为 `bvid`、`aid` 或视频 `url`，支持 b23.tv 短链。
 
@@ -118,7 +150,7 @@ BV: BVxxxxxxxxxx；热门评论；含楼中楼预览
 
 - 评论默认按热门排序，`sort: "time"` 改为最新排序。
 - 主评论中包含平台返回的楼中楼预览；`surfing_read_bili({ bvid, mode: "comments", root: "20001" })` 继续读取该评论下的回复，此时不传 `sort`。
-- 返回 `cursor` 时，沿用原目标、`mode`、排序和 `root` 续读。先读完当前缓存内容，再按需请求平台后续批次；重放同一游标返回同一份已缓存材料。
+- 返回 `cursor` 时，沿用原目标、`mode`、排序和 `root` 续读，首次传了 `cid` 时也带 `cid`。先读完当前缓存内容，再按需请求平台后续批次；重放同一游标返回同一份已缓存材料。
 - `cid` 只用于字幕，`sort` 和 `root` 只用于评论。
 
 原 `surfing_read_bili_info`、`surfing_read_bili_comments` 已并入本工具，分别改传 `mode: "info"`、`mode: "comments"`。
@@ -154,7 +186,7 @@ pageRef: search_demo_1
 【缩写释义】未识别到字母或数字缩写。
 ```
 
-B站候选把 BV号交给 `surfing_read_bili`，不返回搜索游标。想继续搜 B站时，先调用 `surfing_search_bili({ query })`，再用它自己回执中的 `cursor` 续搜，`surfing_search_all` 不提供这个 `cursor`。其余结果的编号只在所属 `pageRef` 内有效，新回执不改变旧回执中编号的含义。
+B站候选把 BV号交给 `surfing_read_video` 或 `surfing_read_bili`，不返回搜索游标。想继续搜 B站时，先调用 `surfing_search_bili({ query })`，再用它自己回执中的 `cursor` 续搜，`surfing_search_all` 不提供这个 `cursor`。其余结果的编号只在所属 `pageRef` 内有效，新回执不改变旧回执中编号的含义。
 
 **只查部分来源**
 
@@ -319,9 +351,15 @@ surfing_read_page({ url: "https://example.org/chart", mode: "visual" })
 surfing_read_page({ url: "https://example.org/image.png" })
 ```
 
-`page` 从 1 开始，表示 PDF 页码或网页屏号，单独指定时使用 `visual`。每次返回一张图片。网页按纵向屏幕读取，每次指定页码会重新加载，内容变化可能改变屏数；PDF 翻页复用缓存的原件。PDF 本页没有提取到文字时仍返回页面图片。`pageRef` 加 `mode` 可以切换阅读方式；`cursor` 只续读当前文字，不同时传 `mode` 或 `page`。
+`page` 从 1 开始，表示 PDF 页码或网页屏号，单独指定时使用 `visual`。每次返回一张图片。网页按纵向屏幕读取，支持主要内容区的内部滚动，滚动加载时屏数可能增加。截图中的按钮带有编号，例如用 `{ pageRef, buttonId: "B1" }` 展开评论或点击下一页。后续用新回执的引用。翻屏和点击会重新加载网页并重现先前的按钮操作，按钮变化时需重新读取；PDF 翻页复用缓存的原件。PDF 本页没有提取到文字时仍返回页面图片。`pageRef` 加 `mode` 可以切换阅读方式；`cursor` 只续读当前文字，不同时传 `mode` 或 `page`。
 
 网页截图和 PDF 读取需要在配置页安装 Headless Shell；PDF.js 在浏览器中运行，不需要 Python 或系统 PDF 转换软件。图片直链无需浏览器。Microlink 后备仍只返回 HTML，不提供截图。截图保留网页的可见画面，不操作登录、验证码或嵌入页面。
+
+截图读取不处理弹窗。页面被弹窗盖住时，可按回执的按钮清单，用 `{ pageRef, buttonId }` 点弹窗的关闭按钮；清单里没有关闭按钮时无法关闭。
+
+在 YouTube 视频页滚到评论区，或在全屏后点击评论按钮，可以查看公开评论。扩展通过固定的 YouTube 接口匿名读取评论，响应计入本次下载量。
+
+`visual` 模式的读取（网页截图、图片和 PDF 页面，包括单独传 `page` 和按钮重放）、`auto` 转为截图的读取，以及需要在浏览器中打开视频页的概览和评论（如抖音），使用「视觉读取和视频页下载上限」，默认 48 MiB；B站接口、TikTok 评论、搜索、短链解析和其他读取使用「单次读取下载上限」，默认 8 MiB。`visual` 模式从第一个请求起按视觉上限计数。其他读取先按单次读取下载上限计数，转入截图或打开视频页时改按视觉上限检查已下载的总量；`auto` 读图片直链和 PDF 返回图片，但不改用视觉上限。渲染后的网页 HTML 仍受单次读取下载上限约束。提示下载量触及上限时，在配置页调大对应的上限。
 
 在“网上冲浪”的配置页调整每次返回量、字幕分组，以及读取和缓存限制。
 
@@ -343,6 +381,11 @@ surfing_read_page({ url: "https://example.org/image.png" })
 
 - 网页需通过公开域名访问；不支持账号登录、本机地址或IP地址。正文需要登录或验证码时，可能只能取得页面提示。
 - 视频内容来自可访问的字幕。重试后仍未取得字幕时会说明本次读取失败，无法据此判断视频没有字幕或声音。
+- 抖音评论要在浏览器中打开视频页。概览在页面静态内容不含视频信息时也要开浏览器，实测的视频就是这种情况：概览约 18 秒、29 MiB，只取到标题；评论每次约 40 秒、30 MiB。
+- 抖音截图读取时页面中央有登录框，回执的按钮清单没有列出它的关闭按钮。TikTok 截图读取时视频上有“Scroll… / Got it”教程提示。抖音概览和文字评论不受影响。
+- B站匿名读取 AI 字幕时，接口有时不返回字幕，重试后报“本次未取得 Pn 字幕（已尝试3次）。”（默认重试设置下为 3 次），稍后再读通常能取到。
+- YouTube 评论只能以页面截图查看。
+- TikTok 概览直接读取视频页内嵌的数据；网站改变页面结构后会改为渲染页面读取，耗时增加。
 - 不读取音频、视频画面或 Office 文件。网页和 PDF 的视觉读取由当前模型理解返回的图片，不另调 OCR 服务。
 - 萌娘百科条目页目前对本扩展的阅读器返回 Cloudflare 验证页，编号打开时回执为“网页未允许本次公开读取。”。`surfing_search_all` 中的摘要来自官方接口，不受影响。
 - 萌娘百科和百度百科按词条名精确查询，不是全文搜索。贴吧跨页可能出现上游重复帖子。
@@ -410,7 +453,7 @@ pageRef: article_demo_2
 
 **B站字幕和短链**
 
-BV号、长链和 b23.tv 短链的用法不变，回执见[简介与评论](#简介与评论)：
+BV号、长链和 b23.tv 短链的用法不变，回执见[B站简介与评论](#b站简介与评论)：
 
 ```js
 surfing_read_bili({ url: "https://b23.tv/example" })

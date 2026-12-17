@@ -178,3 +178,31 @@ test('正常空结果不生成续读位置', async () => {
   const result = await new BiliClient().readComments(video, 0, fixture);
   expect(result.units).toEqual([]); expect(result.nextBatch).toBeUndefined();
 });
+
+/** Fields of a `ketang` entry returned for「Python入门教程」on 2026-11-20. */
+const ketang = { type: 'ketang', bvid: '', aid: 206242083, id: 206242083, title: '【咨询领福利】<em class="keyword">Python入门</em>+AI爬虫项目接单',
+  arcurl: 'https://www.bilibili.com/cheese/play/ss206242083', author: '', duration: '' };
+
+class MixedSearch extends PlatformFixture {
+  constructor(private readonly entries: unknown[]) { super(); }
+  override async get(url: string) {
+    const response = await super.get(url);
+    if (!new URL(url).pathname.endsWith('/search/type')) return response;
+    const body = JSON.parse(response.body.toString());
+    body.data.result = this.entries.map(entry => entry === 'video' ? body.data.result[0] : entry);
+    return { ...response, body: Buffer.from(JSON.stringify(body)) };
+  }
+}
+
+test('搜索跳过课堂等非视频条目，仍保留续页', async () => {
+  const result = await new BiliClient().search('竞赛', 1, new MixedSearch([ketang, 'video']));
+  expect(result.units).toHaveLength(1);
+  expect(result.units[0]).toMatchObject({ kind: 'result', value: { bvid: 'BV1aa411a7aa' } });
+  const only = await new BiliClient().search('竞赛', 1, new MixedSearch([ketang]));
+  expect(only.units).toEqual([]); expect(only.nextBatch).toBe(2);
+});
+
+test('视频条目缺少 BV号时仍报告协议错误', async () => {
+  await expect(new BiliClient().search('竞赛', 1, new MixedSearch([{ type: 'video', bvid: '', aid: 1, title: 't', author: 'a', duration: '1:00' }])))
+    .rejects.toMatchObject({ kind: 'protocol_error' });
+});

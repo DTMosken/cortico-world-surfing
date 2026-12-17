@@ -107,7 +107,7 @@ test('远端搜索页由游标指向，重读使用同一份已取得的下一�
   const first = cache.put({...material([{kind:'result',value:{title:'甲',url:'https://example.org/a'}}],'search:词'),kind:'search',nextBatch:2},cfg);
   const result = cache.read(first,'search:词',cfg);
   expect(result.hasMore).toBe(true);
-  expect(cache.nextBatch(result.nextCursor!,'search:词',cfg)).toEqual({position:2,cursor:undefined});
+  expect(cache.nextBatch(result.nextCursor!,'search:词',cfg)).toEqual({position:2,cursor:undefined,source:'https://example.org/article'});
   const second = cache.put({...material([{kind:'result',value:{title:'乙',url:'https://example.org/b'}}],'search:词'),kind:'search'},cfg);
   cache.rememberNextBatch(result.nextCursor!,second);
   expect(cache.nextBatch(result.nextCursor!,'search:词',cfg)?.cursor).toBe(second);
@@ -201,4 +201,17 @@ test('链接地址计入材料与缓存上限，截断不会留下半个编号�
   cfg.cache.maxBytes = 500;
   const large = extractHtml(`<main><p><a href="https://example.org/${'x'.repeat(1000)}">文章</a></p></main>`, 'https://example.org/article');
   expect(() => cache.put(large, cfg)).toThrow(/缓存上限/);
+});
+
+test('材料自带表头时每页都用它代替按 kind 生成的表头；空表头只输出正文', () => {
+  const config = structuredClone(SURFING_DEFAULTS); config.reading.maxResponseEstimatedTokens = 1024;
+  const cache = new SnapshotCache();
+  const long = { ...material([{ kind: 'text', text: '正文段落。'.repeat(600) }], 'video:x'), kind: 'video' as const, header: ['自带第一行', '自带第二行'] };
+  let page = cache.read(cache.put(long, config), long.key, config);
+  expect(page.text.startsWith('自带第一行\n自带第二行\n\n正文段落。')).toBe(true);
+  expect(page.text).not.toContain('网页：'); expect(page.text).not.toContain('pageRef');
+  page = cache.read(page.nextCursor!, long.key, config);
+  expect(page.text.startsWith('自带第一行\n自带第二行\n\n')).toBe(true);
+  const bare = { ...long, header: [], units: [{ kind: 'text' as const, text: '只有正文。' }] };
+  expect(cache.read(cache.put(bare, config), bare.key, config).text).toBe('只有正文。');
 });

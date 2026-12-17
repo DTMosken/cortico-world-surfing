@@ -4,6 +4,8 @@ import type { SurfingConfigSection } from './config.ts';
 import type { BlobInput } from 'cortico/core/types.ts';
 import { ReadError } from './network.ts';
 
+import type { VisualState } from './visual-page.ts';
+
 export type RecordValue = Record<string, string | number | boolean>;
 /** Link marker bounds use Unicode code points within the text unit. */
 export interface LinkSpan { id: string; from: number; to: number }
@@ -13,8 +15,10 @@ export interface TiebaPost { forum: string; title: string; summary: string; url:
 /** Unseen posts of the fetched upstream page plus the position for the next one. */
 export interface TiebaMore { id: string; query: string; posts: TiebaPost[]; page: number; hasMore: boolean }
 export interface Material {
-  kind: 'page' | 'bili' | 'search' | 'bili-info' | 'bili-comments' | 'site-search'; key: string; source: string; title: string;
+  kind: 'page' | 'bili' | 'search' | 'bili-info' | 'bili-comments' | 'site-search' | 'video'; key: string; source: string; title: string;
   scope: Record<string, string | number | boolean>;
+  /** Header lines printed on every page in place of the lines derived from `kind`. They are not shortened. */
+  header?: string[];
   units: Unit[];
   links?: Record<string, string>;
   sourceTruncated?: boolean; truncationReason?: string;
@@ -24,6 +28,7 @@ export interface Material {
   metadataTruncated?: string[];
   image?: { bytes: Uint8Array; mime: string; name: string; fallbackText: string };
   pdf?: Uint8Array;
+  visual?: VisualState;
 }
 interface Snapshot { material: Material; size: number; expiresAtMs: number; nextBatchCursor?: string }
 interface Position { id: string; unit: number; offset: number }
@@ -50,6 +55,22 @@ function recordText(unit: Exclude<Unit, { kind: 'text' }>): string {
   const value = unit.value;
   return unit.kind === 'part' ? `P${value.page}：${line(value.title)}（cid: ${value.cid}）\n`
     : `${line(value.title)}\nBV: ${value.bvid}；UP主：${line(value.author)}；时长：${line(value.duration)}\n\n`;
+}
+
+function kindHeader(material: Material, pageRef: string): string[] {
+  const scope = material.scope;
+  const header = [material.kind === 'bili' ? `视频：${line(material.title)}`
+    : material.kind === 'bili-info' ? `视频简介：${line(material.title)}`
+    : material.kind === 'bili-comments' ? `视频评论：${line(material.title)}`
+    : material.kind === 'search' ? `B站搜索：${line(scope.query)}（第${scope.page}页）`
+    : material.kind === 'site-search' ? line(material.title) : `网页：${line(material.title)}`];
+  if (material.kind === 'page' || (material.kind === 'site-search' && material.links)) header.push(pageRef);
+  if (material.kind === 'bili') header.push(`P${scope.page}：${line(scope.part)}；UP主：${line(scope.author)}；${scope.isAi ? 'AI' : '人工'}字幕（${line(scope.language)}）`);
+  if (material.kind === 'bili-info') header.push(`BV: ${scope.bvid}；UP主：${line(scope.author)}`);
+  if (material.kind === 'bili-comments') header.push(`BV: ${scope.bvid}；${scope.root
+    ? `根评论 rpid: ${scope.root}；楼中楼第${scope.page}页`
+    : `${scope.sort === 'time' ? '最新' : '热门'}评论；含楼中楼预览`}`);
+  return header;
 }
 
 export class SnapshotCache {
@@ -131,22 +152,13 @@ export class SnapshotCache {
     const { material } = snapshot;
     const scope = material.scope;
     const pageRef = `pageRef: ${this.encode({ id: start.id, unit: 0, offset: 0 })}`;
-    const header = [material.kind === 'bili' ? `视频：${line(material.title)}`
-      : material.kind === 'bili-info' ? `视频简介：${line(material.title)}`
-      : material.kind === 'bili-comments' ? `视频评论：${line(material.title)}`
-      : material.kind === 'search' ? `B站搜索：${line(scope.query)}（第${scope.page}页）`
-      : material.kind === 'site-search' ? line(material.title) : `网页：${line(material.title)}`];
-    if (material.kind === 'page' || (material.kind === 'site-search' && material.links)) header.push(pageRef);
-    if (material.kind === 'bili') header.push(`P${scope.page}：${line(scope.part)}；UP主：${line(scope.author)}；${scope.isAi ? 'AI' : '人工'}字幕（${line(scope.language)}）`);
-    if (material.kind === 'bili-info') header.push(`BV: ${scope.bvid}；UP主：${line(scope.author)}`);
-    if (material.kind === 'bili-comments') header.push(`BV: ${scope.bvid}；${scope.root
-      ? `根评论 rpid: ${scope.root}；楼中楼第${scope.page}页`
-      : `${scope.sort === 'time' ? '最新' : '热门'}评论；含楼中楼预览`}`);
+    const header = material.header ? [...material.header] : kindHeader(material, pageRef);
     if (scope.kind === 'web-section') header.push(`章节：${line(scope.anchor)}`);
-    if (scope.extraction === 'screenshot') header.push(`网页截图：第 ${scope.page}/${scope.pages} 屏；纵向位置 ${scope.y} 像素；每次指定 page 会重新加载网页。`);
+    if (scope.extraction === 'screenshot') header.push(`网页截图：第 ${scope.page}/${scope.pages} 屏（当前已加载）；纵向位置 ${scope.y} 像素；每次指定 page 会重新加载网页。`);
     if (scope.kind === 'pdf') header.push(`PDF：第 ${scope.page}/${scope.pages} 页。`);
     if (scope.extraction === 'screenshot' || scope.kind === 'pdf')
       header.push('查看其他页：沿用 pageRef，传 page 页码；文字续读仍使用 cursor。');
+    if (material.visual?.buttons.length) header.push('点击本屏按钮：沿用 pageRef，传 buttonId（如 B1）。');
     if (material.image) header.push('本次附带一张图片；供应商需启用图像输入。');
     const notices: string[] = [];
     if (material.metadataTruncated?.some(name => ['title', 'scope.part', 'scope.author', 'scope.query'].includes(name)))
@@ -162,7 +174,7 @@ export class SnapshotCache {
     const hasMore = () => current.unit < material.units.length
       || (material.kind !== 'site-search' && material.nextBatch !== undefined && !material.sourceTruncated);
     const finish = () => {
-      const footer = [...notices, ...(hasMore() ? [...(material.kind === 'site-search' && !material.links ? [pageRef] : []), `续读 cursor: ${this.encode(current)}`] : [])];
+      const footer = [...notices, ...(!hasMore() && scope.kind === 'video-comments' && scope.incomplete ? ['读取状态：匿名页面未加载更多评论。'] : []), ...(hasMore() ? [...(material.kind === 'site-search' && !material.links ? [pageRef] : []), `续读 cursor: ${this.encode(current)}`] : [])];
       const title = failure ? '[tool failed] ' + failure : header.join('\n');
       return (title ? title + '\n\n' : '') + content + (footer.length ? '\n\n' + footer.join('\n') : '');
     };
@@ -216,8 +228,11 @@ export class SnapshotCache {
           failure = '返回上限不足以容纳正文；提高配置后用此游标继续。';
         }
       }
-      if (current.offset === chars.length) { current.unit++; current.offset = 0; }
-      else break;
+      if (current.offset === chars.length) {
+        current.unit++;
+        current.offset = 0;
+        if (scope.kind === 'video-comments') break;
+      } else break;
     }
     const text = finish();
     if (estimateTokens(text) > cap) throw new ReadError('source_limit', '返回信息超过配置上限。');
@@ -233,10 +248,10 @@ export class SnapshotCache {
     return { key: snapshot.material.key, cursor: cursor ?? pageRef };
   }
 
-  source(pageRef: string, config: SurfingConfigSection): { url: string; pdf?: Uint8Array } {
+  source(pageRef: string, config: SurfingConfigSection): { url: string; pdf?: Uint8Array; visual?: VisualState } {
     const { material } = this.pageSnapshot(pageRef, config).snapshot;
     if (material.kind !== 'page') throw new ReadError('invalid_input', '搜索回执需用 linkId 打开具体链接后再选择阅读模式。');
-    return { url: material.source, pdf: material.pdf };
+    return { url: material.source, pdf: material.pdf, visual: material.visual };
   }
 
   link(pageRef: string, linkId: string, config: SurfingConfigSection): string | { more: TiebaMore; key: string; cursor: string } {
@@ -260,18 +275,18 @@ export class SnapshotCache {
     return { id: position.id, snapshot };
   }
 
-  nextBatch(cursor: string, expectedKey: string, config: SurfingConfigSection): { position: number; cursor?: string } | undefined {
+  nextBatch(cursor: string, expectedKey: string, config: SurfingConfigSection): { position: number; cursor?: string; source: string } | undefined {
     this.trim(config.cache.maxBytes);
     const position = this.decode(cursor);
     const snapshot = this.snapshots.get(position.id);
-    if (!snapshot) throw new ReadError('cursor_expired', '续读快照已到期，请重新读取。');
-    if (snapshot.material.key !== expectedKey) throw new ReadError('cursor_mismatch', '游标与工具或目标不匹配。');
+    if (!snapshot) throw new ReadError('cursor_expired', '续读快照已到期或被释放，请重新读取。');
+    if (snapshot.material.key !== expectedKey) throw new ReadError('cursor_mismatch', '游标与本次工具、目标或分P不匹配，请沿用原调用参数。');
     if (position.unit === snapshot.material.units.length && snapshot.material.nextBatch !== undefined && !snapshot.material.sourceTruncated) {
       if (snapshot.nextBatchCursor) {
         const child = this.decode(snapshot.nextBatchCursor);
         if (!this.snapshots.has(child.id)) throw new ReadError('cursor_expired', '后续快照已释放，请重新读取。');
       }
-      return { position: snapshot.material.nextBatch, cursor: snapshot.nextBatchCursor };
+      return { position: snapshot.material.nextBatch, cursor: snapshot.nextBatchCursor, source: snapshot.material.source };
     }
     return undefined;
   }

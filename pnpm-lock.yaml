@@ -23,6 +23,9 @@ importers:
       playwright:
         specifier: 1.63.0
         version: 1.63.0
+      tldts:
+        specifier: 7.4.16
+        version: 7.4.16
     devDependencies:
       '@types/jsdom':
         specifier: ^27.0.0

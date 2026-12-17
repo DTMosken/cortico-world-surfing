@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { chromium } from 'playwright';
 import { expect, test } from 'vitest';
+import { PublicClient, type ReadOperation } from '../src/network.ts';
 import { PageReader, Renderer } from '../src/page-reader.ts';
 import { fixtureOperation, fixtureRenderer } from './browser-fixture.ts';
 
@@ -133,15 +134,17 @@ test('入口页面的 HTTP 重定向仍可读取', async () => {
 });
 
 test('等待慢浏览器启动时也响应整次操作的取消', async () => {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let launched = false;
   const renderer = new Renderer(async options=>{
-    await new Promise(resolve=>setTimeout(resolve,180)); return chromium.launch(options);
+    await gate; launched = true; return chromium.launch(options);
   });
   const operation = fixtureOperation('<main><p>正文。</p></main>',30);
-  const started = Date.now();
   try {
     await expect(renderer.render('https://example.org/article',operation,8*1024*1024)).rejects.toMatchObject({kind:'timeout'});
-    expect(Date.now()-started).toBeLessThan(150);
-  } finally {operation.close();await renderer.stop();}
+    expect(launched).toBe(false);
+  } finally {operation.close();release();await renderer.stop();}
 });
 
 test('动态生成的正文链接沿用最终页面地址解析，返回可打开的编号', async () => {
@@ -164,5 +167,23 @@ test('重定向后的正文相对链接使用最终 URL，原 URL 仍可续读',
     const material = await reader.read('https://example.org/start', operation, 8*1024*1024);
     expect(material.key).toBe('page:https://example.org/start');
     expect(material.links).toEqual({ L1: 'https://example.org/docs/next#details' });
+  } finally { operation.close(); await reader.stop(); }
+});
+
+test('auto 决定截图时已下载量超过较小的截图上限，不返回截图', async () => {
+  const canvas = '<canvas></canvas><script>const c=document.querySelector("canvas").getContext("2d");c.fillStyle="green";c.fillRect(0,0,300,150)</script>';
+  const guarded = new PublicClient(async () => [{ address: '127.0.0.1', family: 4 }])
+    .operation({ requestTimeoutMs: 20000, maxDownloadBytes: 200_000, maxVisualDownloadBytes: 50_000 });
+  const page = canvas + `<!--${'x'.repeat(40_000)}-->`;
+  const operation: ReadOperation = { signal: guarded.signal, get downloadedBytes() { return guarded.downloadedBytes; },
+    close: () => guarded.close(), useVisualLimit: () => guarded.useVisualLimit(), accountBytes: bytes => guarded.accountBytes(bytes),
+    connect: url => guarded.connect(url), postJson: (url, payload, allowHost) => guarded.postJson(url, payload, allowHost),
+    async get(url) {
+      guarded.accountBytes(Buffer.byteLength(page));
+      return { url, status: 200, headers: { 'content-type': 'text/html; charset=utf-8' }, body: Buffer.from(page) };
+    } };
+  const reader = new PageReader(fixtureRenderer(operation));
+  try {
+    await expect(reader.read('https://example.org/canvas', operation, 8 * 1024 * 1024)).rejects.toMatchObject({ kind: 'source_limit' });
   } finally { operation.close(); await reader.stop(); }
 });

@@ -6,7 +6,7 @@ import { JSDOM } from "jsdom";
 import { Readability } from "@mozilla/readability";
 
 // src/network.ts
-import { isIP } from "node:net";
+import { connect, isIP } from "node:net";
 import ipaddr2 from "ipaddr.js";
 
 // src/address-ranges.ts
@@ -24,7 +24,7 @@ function asReadError(error) {
   if (error instanceof ReadError) return error;
   if (error instanceof Error && ["AbortError", "TimeoutError"].includes(error.name))
     return new ReadError("timeout", "\u8BFB\u53D6\u5DF2\u53D6\u6D88\u6216\u8D85\u65F6\u3002");
-  return new ReadError("network_error", "\u8BFB\u53D6\u5931\u8D25\uFF0C\u672A\u53D6\u5F97\u53EF\u7528\u6587\u672C\u3002");
+  return new ReadError("network_error", "\u8BFB\u53D6\u5931\u8D25\uFF0C\u672A\u53D6\u5F97\u53EF\u7528\u5185\u5BB9\u3002");
 }
 function validatePublicUrl(input) {
   if (typeof input !== "string" || input.length > 8192) throw new ReadError("invalid_input", "URL \u4E3A\u7A7A\u6216\u8FC7\u957F\u3002");

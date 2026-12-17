@@ -849,7 +849,7 @@ var SURFING_DEFAULTS = {
   enabled: false,
   reading: { maxResponseEstimatedTokens: 3e3, maxSourceChars: 3e5, maxImageDimension: 1600 },
   bili: { subtitleGroupSec: 30, maxSubtitleRetries: 2, subtitleRetryDelayMs: 1e3 },
-  network: { maxDownloadBytes: 8 * 1024 * 1024, requestTimeoutMs: 6e4, proxyCompatibility: false, customProxyRanges: "" },
+  network: { maxDownloadBytes: 8 * 1024 * 1024, maxVisualDownloadBytes: 48 * 1024 * 1024, requestTimeoutMs: 6e4, proxyCompatibility: false, customProxyRanges: "" },
   cache: { ttlMs: 9e5, maxBytes: 32 * 1024 * 1024 },
   search: { bili: true, tieba: true, moegirl: true, baike: true, nbnhhsh: true, maxResults: 5 }
 };
@@ -965,6 +965,15 @@ var SURFING_LIMITS_CONFIG_GROUP = {
       "x-scale": 1048576,
       "x-suffix": "MiB",
       description: "\u6309\u89E3\u538B\u540E\u6570\u636E\u7D2F\u8BA1\uFF0C\u5305\u542B\u91CD\u5B9A\u5411\u53CA\u6E32\u67D3\u8BF7\u6C42\u3002"
+    },
+    "worlds.surfing.network.maxVisualDownloadBytes": {
+      type: "integer",
+      title: "\u89C6\u89C9\u8BFB\u53D6\u548C\u89C6\u9891\u9875\u4E0B\u8F7D\u4E0A\u9650",
+      minimum: 1048576,
+      maximum: 67108864,
+      "x-scale": 1048576,
+      "x-suffix": "MiB",
+      description: "visual \u6A21\u5F0F\u7684\u8BFB\u53D6\u4ECE\u7B2C\u4E00\u4E2A\u8BF7\u6C42\u8D77\u4F7F\u7528\uFF1Bauto \u8BFB\u7F51\u9875\u51B3\u5B9A\u622A\u56FE\u540E\u6539\u7528\uFF0C\u8BFB\u56FE\u7247\u548C PDF \u4E0D\u6539\u7528\uFF1B\u5728\u6D4F\u89C8\u5668\u4E2D\u6253\u5F00\u89C6\u9891\u9875\u8BFB\u53D6\u6982\u89C8\u548C\u8BC4\u8BBA\u65F6\u4F7F\u7528\u3002\u6309\u89E3\u538B\u540E\u6570\u636E\u7D2F\u8BA1\u3002"
     },
     "worlds.surfing.network.requestTimeoutMs": {
       type: "integer",
