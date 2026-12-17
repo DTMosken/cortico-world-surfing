@@ -88,6 +88,7 @@ test('B站概览按固定顺序列出标题、元信息、可读取内容、简�
     '可读取：',
     '- 字幕（文字）：surfing_read_video，mode: subtitles，part 选分P',
     '- 评论（文字）：surfing_read_video，mode: comments',
+    '- 画面（尝试）：surfing_read_video，mode: frames',
     '- 页面截图：surfing_read_page，mode: visual',
     '',
     '简介：',
@@ -193,7 +194,8 @@ test.each([
   [{ video: bvid, mode: 'subtitles', sort: 'hot' }, 'B站的 subtitles 只接受 part，不接受 sort。'],
   [{ video: bvid, mode: 'comments', part: 1 }, 'B站的 comments 只接受 sort、replyTo，不接受 part。'],
   [{ video: bvid, mode: 'comments', sort: 'hot', replyTo: '123' }, '读取楼中楼时不指定 sort。'],
-  [{ video: bvid, mode: 'info' }, 'mode 为 overview、subtitles 或 comments。'],
+  [{ video: bvid, mode: 'info' }, 'mode 为 overview、subtitles、comments 或 frames。'],
+  [{ video: 'https://www.youtube.com/watch?v=YE7VzlLtp-4', mode: 'frames' }, '此来源暂不支持看画面。'],
   [{ video: bvid, part: 0 }, 'part 是从 1 开始的分P序号。'],
   [{ video: `https://www.bilibili.com/video/${bvid}/?p=x` }, '分P编号无效。'],
 ])('参数错误 %j 不发请求', async (args, message) => {
@@ -224,6 +226,7 @@ test.each([
   fixture.pages[video] = '<meta property="og:title" content="旅行日记">' + html;
   const result = await call('surfing_read_video', { video });
   expect(result.text.split('\n')[0]).toBe(`${label}：旅行日记`);
+  expect(result.text.includes('mode: frames')).toBe(label === '视频');
   expect(result.text).toContain('- 评论（截图）：surfing_read_video，mode: comments');
 });
 
@@ -232,7 +235,16 @@ test('未登记链接的概览读取网页元数据，站点名用主机名', as
   fixture.pages['https://clips.example/v/1'] = '<meta property="og:title" content="片段"><meta property="og:video:duration" content="3725">';
   const { call } = setup(fixture);
   expect((await call('surfing_read_video', { video: 'https://clips.example/v/1' })).text)
-    .toBe('视频：片段\nclips.example；时长：1:02:05\n链接：https://clips.example/v/1\n\n可读取：\n- 评论（截图）：surfing_read_video，mode: comments\n- 页面截图：surfing_read_page，mode: visual');
+    .toBe('视频：片段\nclips.example；时长：1:02:05\n链接：https://clips.example/v/1\n\n可读取：\n- 评论（截图）：surfing_read_video，mode: comments\n- 画面（尝试）：surfing_read_video，mode: frames\n- 页面截图：surfing_read_page，mode: visual');
+});
+
+test('YouTube 概览不列画面', async () => {
+  const { fixture, call } = setup();
+  const video = 'https://www.youtube.com/watch?v=YE7VzlLtp-4';
+  fixture.pages[video] = '<meta property="og:title" content="短片">';
+  const result = await call('surfing_read_video', { video });
+  expect(result.text).toContain('视频：短片');
+  expect(result.text).not.toContain('mode: frames');
 });
 
 test('surfing_read_page 用 url 读视频链接返回网页标题、pageRef 和相同概览，url 加 cursor 续读不请求', async () => {

@@ -30,6 +30,8 @@ export type Resolver = (hostname: string) => Promise<Address[]>;
 export interface PublicResponse { url: string; status: number; headers: Record<string, string>; body: Buffer }
 export interface GetOptions {
   headers?: Record<string, string>; allowHost?: (hostname: string) => boolean;
+  /** Close a successful response after its headers and return an empty body. */
+  skipBody?: (headers: Record<string, string>) => boolean;
 }
 export interface ReadOperation {
   readonly signal: AbortSignal;
@@ -193,7 +195,7 @@ class Operation implements ReadOperation {
       }, response => {
         const status = response.statusCode ?? 0;
         const normalized = responseHeaders(response.headers);
-        if ([301, 302, 303, 307, 308].includes(status)) {
+        if ([301, 302, 303, 307, 308].includes(status) || (status >= 200 && status < 300 && options.skipBody?.(normalized))) {
           response.destroy();
           resolve({ url: url.href, status, headers: normalized, body: Buffer.alloc(0) });
           return;

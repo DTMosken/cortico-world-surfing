@@ -9,6 +9,7 @@ const maxBodyBytes = 64 * 1024;
 
 export const youtubeVideo: VideoSource = {
   site: 'YouTube',
+  frames: false,
   match(url) {
     const id = url.hostname === 'youtu.be' ? url.pathname.slice(1)
       : url.hostname !== 'www.youtube.com' ? undefined

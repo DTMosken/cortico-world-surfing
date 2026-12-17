@@ -4,6 +4,7 @@ import type { Material } from './snapshots.ts';
 import { resolveVideo, textSites, videoSource, videoTextModes, type OpenVideo, type ResolvedVideo, type VideoOverview, type VideoReadOptions,
   type VideoSource, type VideoTarget, type VideoTextMode, videoSites } from './video.ts';
 import { readOverview } from './video-overview.ts';
+import { frameCall } from './video-frames.ts';
 
 /**
  * One tool call: `key` binds its cursors, `load` reads from the start or from a position of the `nextBatch` of an earlier
@@ -15,15 +16,15 @@ export interface VideoCall {
 }
 export interface VideoCallContext {
   config: SurfingConfigSection;
-  /** Browser opener for `url`, used by overviews of pages without HTML metadata and by text readers. */
+  /** Browser opener for `url`. */
   open<T>(url: string, operation: ReadOperation): OpenVideo<T>;
   /** First screen of `url` as `surfing_read_page` reads it with `mode: visual`, from `document` when it was already fetched. */
   screenshot(url: string, operation: ReadOperation, document?: PublicResponse): Promise<Material>;
 }
 
 const textModes = Object.keys(videoTextModes) as VideoTextMode[];
-type VideoMode = 'overview' | VideoTextMode;
-const modes: readonly VideoMode[] = ['overview', ...textModes];
+type VideoMode = 'overview' | VideoTextMode | 'frames';
+const modes: readonly VideoMode[] = ['overview', ...textModes, 'frames'];
 const label = (mode: VideoTextMode) => videoTextModes[mode].label;
 
 /** `a、b和c`, with `last` before the last item. */
@@ -33,7 +34,7 @@ function series(items: readonly string[], last: string): string {
 
 /** `mode` parameter of `surfing_read_video`. */
 export const videoModeParameter = { type: 'string', enum: modes,
-  description: `overview 概览（默认），${textModes.map(mode => `${mode} ${label(mode)}`).join('，')}。` };
+  description: `overview 概览（默认），${textModes.map(mode => `${mode} ${label(mode)}`).join('，')}，frames 看画面。` };
 export const videoToolDescription = `读取视频。登记站点为${videoSites.join('、')}，其他链接按落地网址识别。`
   + '默认 overview 按可用性返回标题、作者、时长、简介、分P和可读取清单；清单列出来源支持的读取，不保证该视频有字幕。'
   + `${series(textModes.map(label), '和')}按清单传 mode 读取。`
@@ -41,11 +42,14 @@ export const videoToolDescription = `读取视频。登记站点为${videoSites.
     const screenshot = videoTextModes[mode].screenshot;
     return `${mode} 读${textSites(mode).join('、')}的${label(mode)}原文${screenshot ? '；' + screenshot.tool : '。'}`;
   }).join('')
+  + 'frames 尝试看点播视频画面，返回单帧或按时间排列的拼图。分P用链接中的 p，不传 part、sort、replyTo 或 cursor。'
   + '概览、字幕和文字评论沿用原参数加 cursor 续读。';
 
-/** Modes `surfing_read_video` reads for `source`, or for an unregistered link when it is undefined. */
-function readableModes(source: VideoSource | undefined): string[] {
-  return ['overview', ...textModes.filter(mode => source?.texts?.[mode] || videoTextModes[mode].screenshot)];
+/** Additional modes available after the overview. */
+function readableModes(source: VideoSource | undefined, isVideo = false): (VideoTextMode | 'frames')[] {
+  const result: (VideoTextMode | 'frames')[] = textModes.filter(mode => source?.texts?.[mode] || videoTextModes[mode].screenshot);
+  if ((source || isVideo) && source?.frames !== false) result.push('frames');
+  return result;
 }
 
 function invalid(message: string): ReadError { return new ReadError('invalid_input', message); }
@@ -76,6 +80,9 @@ export function readVideo(args: Record<string, unknown>, context: VideoCallConte
   const input = args.video.trim();
   const mode = (args.mode ?? 'overview') as VideoMode;
   if (!modes.includes(mode)) throw invalid(`mode 为 ${series(modes, ' 或 ')}。`);
+  if (mode === 'frames') return frameCall(input, args, context);
+  if (['startSec', 'endSec', 'timesSec', 'count'].some(name => args[name] !== undefined))
+    throw invalid('startSec、endSec、timesSec、count 仅用于 frames。');
   const chosen = options(args);
   const given = Object.keys(chosen) as (keyof VideoReadOptions)[];
   const key = 'video:' + JSON.stringify([URL.canParse(input) ? validatePublicUrl(input).href : input, mode,
@@ -117,7 +124,7 @@ export function readVideo(args: Record<string, unknown>, context: VideoCallConte
       return screenshot(resolved, operation);
     }
     if (!target || !reader) {
-      if (target) throw invalid(`${target.source.site}支持的 mode：${readableModes(target.source).join('、')}。`);
+      if (target) throw invalid(`${target.source.site}支持的 mode：${['overview', ...readableModes(target.source)].join('、')}。`);
       throw invalid(`${mode} 需要${textSites(mode).join('或')}的视频链接或 ID。`);
     }
     const unsupported = given.filter(name => !reader.options.includes(name));
@@ -138,8 +145,9 @@ function clock(seconds: number): string {
 
 /** Actions listed in an overview: the modes `surfing_read_video` reads, then a screenshot of the page. */
 function actions(target: VideoTarget | undefined, overview: VideoOverview): string[] {
-  return [...readableModes(target?.source).slice(1).map(name => {
-    const mode = name as VideoTextMode, reader = target?.source.texts?.[mode];
+  return [...readableModes(target?.source, overview.isVideo).map(mode => {
+    if (mode === 'frames') return '- 画面（尝试）：surfing_read_video，mode: frames';
+    const reader = target?.source.texts?.[mode];
     return `- ${label(mode)}（${reader ? '文字' : '截图'}）：surfing_read_video，mode: ${mode}`
       + (reader?.options.includes('part') && overview.parts?.length ? '，part 选分P' : '');
   }), '- 页面截图：surfing_read_page，mode: visual'];

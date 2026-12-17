@@ -1,20 +1,21 @@
-<!-- Owner: package.json, src/definition.ts, src/world.ts, src/ENV_PROMPT.md, src/network.ts, src/bili.ts, src/sites.ts, src/microlink.ts, src/browser-install.ts, src/browser-proxy.ts, src/browser-network.ts, src/page-reader.ts, src/pdf-reader.ts, src/snapshots.ts, src/webui/client.ts, scripts/install-browser.mjs -->
+<!-- Owner: package.json, src/definition.ts, src/world.ts, src/ENV_PROMPT.md, src/network.ts, src/bili.ts, src/video-read.ts, src/video-frames.ts, src/frame-capture.ts, src/visual-page.ts, src/sites.ts, src/microlink.ts, src/browser-install.ts, src/browser-proxy.ts, src/browser-network.ts, src/page-reader.ts, src/pdf-reader.ts, src/snapshots.ts, src/webui/client.ts, scripts/install-browser.mjs -->
 # 网上冲浪
 
-让 Cortico 阅读公开网页、视频概览、B站字幕和视频评论，在 B站、贴吧和百科中查找材料，查询字母或数字缩写的候选释义，并根据读到的内容回答问题。发送链接或BV号即可使用，视频读取均使用匿名请求。
+把网页链接、视频分享卡片或 B站 BV 号发给 Cortico，就可以让它读文章、看视频画面、查字幕和评论。也可以直接给关键词，搜索 B站、贴吧和百科。
 
 ## 能做什么
 
-- **阅读网页**：打开你发来的链接、分享卡片链接或网页搜索结果，提取正文；可沿正文中的编号链接打开相关页面，长文章可以继续读。
-- **视觉读取**：网页截图、PNG/JPEG/WebP/GIF 图片直链、PDF 按页查看。图片通过 Core 附件传给当前模型，需要供应商启用图像输入。
-- **阅读视频**：读取 B站、YouTube、TikTok、抖音和其他视频页的标题、简介等概览；B站可读人工或AI字幕，保留时间范围，支持分P和 b23.tv 短链。
-- **阅读评论**：B站、TikTok、抖音返回评论原文，B站可选热门或最新排序并读取楼中楼回复；YouTube 和其他视频页以页面截图查看评论。
-- **搜索视频**：按关键词查找视频，也可以搜索“关键词 梗知识”来了解梗或概念。
-- **站点搜索**：同时查 B站、贴吧、萌娘百科和百度百科，并查询字母或数字缩写的候选释义，返回短材料和可继续打开的编号。通用网页搜索不在此范围，由模型已有的网页搜索工具处理。
+- **读网页**。提取正文，沿编号链接打开相关页面，长文章可以分段续读。也可以查看截图、翻屏、点击按钮。
+- **看图片和 PDF**。支持 PNG、JPEG、WebP、GIF 图片直链和 PDF 分页阅读。查看图片、截图和视频画面需要当前模型支持图像输入，并在供应商配置中启用。
+- **读视频**。查看标题、作者、简介和时长，按时间点看单帧，或把一段视频的多帧画面拼成一张图。B站支持分P、人工字幕和 AI 字幕。
+- **看评论**。B站、TikTok 和抖音可读评论原文。B站还可以按热门或最新排序、查看楼中楼。YouTube 和其他视频页通过截图查看评论。
+- **查资料**。按关键词搜索 B站视频，或同时查询 B站、贴吧、萌娘百科、百度百科和字母数字缩写。搜索结果中的编号可用于打开原文。通用网页搜索由模型已有的网页搜索工具处理。
+
+视频读取使用匿名请求。各站点支持的功能见[读取视频](#读取视频)，访问限制见[适用范围](#适用范围)。
 
 ## 安装与配置
 
-需要 Cortico 0.2.1 或更新版本（World 扩展 API 6），以及 Node.js 22.12 以上的22系列或24以上版本。
+需要 Cortico 0.2.1 或更新版本（World 扩展 API 6），以及 Node.js 22.12 及以上的 22 系列或 24 及以上版本。
 
 1. 在 Cortico 扩展管理页输入 `cortico-world-surfing` 安装 npm 包；使用本地源码时选择本项目目录。
 2. 重启 Cortico 进程，启用“网上冲浪”。
@@ -30,7 +31,9 @@ Linux 缺少系统库时，在扩展目录运行 `pnpm exec playwright install-d
 
 本机 Chromium 不可用时，扩展将目标网页 URL 发送给 Microlink，由其渲染后返回 HTML；正文、编号链接和章节锚点仍由本扩展提取。静态读取、Chromium 和 Microlink 共用单次读取超时及下载上限。Chromium 已启动后的网页错误、超时或取消不触发 Microlink。
 
-每次读取使用独立、启用沙箱的 Chromium，通过原生 HTTPS 和 HTTP/2 加载网页资源；匿名 Cookie 仅保留在本次读取中。本地连接代理在已核验的 DNS 地址中尝试可用地址。网页及 Worker 的响应按解压后的字节数计入下载上限，WebSocket 连接被阻止，Worker 的正常计算和 GET 读取保留。网页请求空闲后提取正文或截图，等待时间计入单次读取超时。默认超时为 60 秒；已有配置保留原值，可在配置页调整「单次读取超时」。
+本机渲染使用独立、启用沙箱的 Chromium，通过原生 HTTPS 和 HTTP/2 加载网页资源，匿名 Cookie 仅保留在本次读取中。本地连接代理在已核验的 DNS 地址中尝试可用地址。网页及 Worker 的响应按解压后的字节数计入下载上限，WebSocket 连接被阻止，Worker 的正常计算和 GET 读取保留。
+
+网页请求空闲后提取正文或截图。默认单次读取超时为 60 秒。
 
 ## Microlink（可选）
 
@@ -57,7 +60,8 @@ L1 宿主可调用全部阅读工具；读取受单次超时与 `stop()` 取消�
 
 ## 使用示例
 
-- “看看BV12345abc，讲了什么。”
+- “这个 B站视频讲了什么？”
+- “看看这个视频第 12.5 秒的画面，牌子上写了什么？”
 - “这个抖音视频下面的评论都在说什么？”
 - “去B站搜一下‘破防’，读完解释这个梗。”
 - “打开这个网页链接，看看文中的条件。”
@@ -70,7 +74,16 @@ QQ 分享卡片中的来源、标题和链接会进入消息正文。需要阅�
 
 ## 读取视频
 
-`surfing_read_video` 的 `video` 可为视频链接、分享短链或 B站 BV号。已登记的站点为 B站、YouTube、TikTok 和抖音；其他链接先请求一次，按落地网址识别站点，未登记的页面按页面信息读取概览。`mode` 默认为 `overview`：
+把视频链接、分享短链或 B站 BV 号传给 `surfing_read_video` 的 `video`。默认返回概览，列出能取得的标题、作者、时长、简介、分P，以及可继续读取的内容。
+
+| 来源 | 字幕 | 评论 | 按时间看画面 |
+| --- | --- | --- | --- |
+| B站 | 人工或 AI 字幕 | 原文，支持排序和楼中楼 | 可尝试 |
+| TikTok、抖音 | 不支持 | 原文 | 可尝试 |
+| YouTube | 不支持 | 页面截图 | 不支持 |
+| 其他视频页 | 不支持 | 页面截图 | 取决于播放器 |
+
+其他链接按跳转后的网址识别来源。无法识别站点时，从网页提取概览。视频文件直链可直接用于[看画面](#看画面)。
 
 ```js
 surfing_read_video({ video: "https://www.bilibili.com/video/BVxxxxxxxxxx/" })
@@ -84,22 +97,46 @@ B站；作者：示例UP主；时长：2:35
 可读取：
 - 字幕（文字）：surfing_read_video，mode: subtitles
 - 评论（文字）：surfing_read_video，mode: comments
+- 画面（尝试）：surfing_read_video，mode: frames
 - 页面截图：surfing_read_page，mode: visual
 
 简介：
 从游戏语境到日常表达，聊聊“破防”的几种用法。
 ```
 
-标题、作者、时长、简介和分P按来源能取得的内容返回，取不到的行省略；有多个分P时字幕项注明用 `part` 选分P。“可读取”列出该来源支持的读取方式，列出字幕不代表这个视频有字幕。
+“可读取”列出该来源支持的操作。列出字幕仍可能遇到当前视频没有字幕或匿名请求取不到字幕的情况。
+
+抖音、小红书等笔记被识别为图文时，概览首行用“标题：”，清单不列字幕和画面。要看图文排版，传笔记链接给 `surfing_read_page`，用 `mode: "visual"` 截图。
 
 - `mode: "subtitles"` 读 B站字幕，`part` 是从 1 开始的分P序号，省略时按链接中的 `p` 或第1P。
 - `mode: "comments"` 读评论。B站、TikTok、抖音返回评论原文；B站可传 `sort: "time"` 看最新评论，或传 `replyTo` 读某条评论的回复，两者不同时传。抖音评论在本机 Headless Shell 中打开视频页读取，实测每次约 40 秒、下载约 30 MiB。
 - YouTube 和其他视频页的 `comments` 返回页面截图，回执注明“此来源以页面截图查看评论”。翻屏、点按钮和续读截图里的文字，用回执的 `pageRef` 调 `surfing_read_page`，例如 `surfing_read_page({ pageRef, page: 2 })`、`surfing_read_page({ pageRef, buttonId: "B1" })`。截图不接受 `part`、`sort`、`replyTo`。
-- 读取器出错时回执给出原因，不改返回截图。
+- 文字评论读取失败时，回执会说明原因。需要查看页面时可用 `surfing_read_page` 的 `visual` 模式截图。
 
 概览、字幕和文字评论的回执带 `cursor` 时，沿用原 `video`、`mode`、`part`、`sort`、`replyTo` 加 `cursor` 续读。已缓存的文字直接返回，不再请求网站；需要下一批评论时，按第一次读到的视频请求，分享链接之后改指别的视频也不受影响。
 
-`surfing_read_page` 读 B站、YouTube、TikTok、抖音的视频链接时，`auto` 和 `text` 返回同样的概览，回执带 `pageRef`，续读用 `{ pageRef, cursor }`；这两种模式下传大于 1 的 `page` 报页码错误。`visual`、单独传 `page` 和 `buttonId` 返回截图。
+`surfing_read_page` 读 B站、YouTube、TikTok、抖音的视频链接时，`auto` 和 `text` 返回同样的概览，回执带 `pageRef`，续读用 `{ pageRef, cursor }`。这两种模式下传大于 1 的 `page` 报页码错误。要看网页截图，用 `visual` 或单独指定 `page`。
+
+### 看画面
+
+用 `surfing_read_video` 的 `mode: "frames"` 查看点播视频，需要本机 Headless Shell。默认把全片等分为 6 段，取每段中点的画面。B站分P用链接中的 `p` 选择。也可将标为 `video/*` 的视频文件网址直接传给 `video`。
+
+```js
+const video = "https://www.bilibili.com/video/BVxxxxxxxxxx/?p=2"
+surfing_read_video({ video, mode: "frames" })
+surfing_read_video({ video, mode: "frames", startSec: 10, endSec: 30, count: 4 })
+surfing_read_video({ video, mode: "frames", timesSec: [12.5] })
+surfing_read_video({ video: "https://example.org/clip.mp4", mode: "frames", count: 4 })
+```
+
+- 看一段，用 `startSec` 和 `endSec` 指定起止秒数，默认从 0 到片尾。`endSec` 须大于起点，超过片尾时取到片尾。`count` 可选 1–8 的整数。上例在 10–30 秒内取 4 帧，目标时间为 12.5、17.5、22.5、27.5 秒。
+- 看具体时刻，用 `timesSec` 传 1–8 个严格递增的非负秒数，可带小数，须小于视频时长。不要同时传 `startSec`、`endSec` 或 `count`。两种用法都不传 `part`、`sort`、`replyTo` 或 `cursor`。
+
+多帧按时间顺序逐行拼成一张图，每格下方标出实际呈现秒数。只取到一帧时返回单张 JPEG，不加时间标签，尺寸受浏览器视口和图片最长边上限限制。回执按“目标秒 → 呈现秒”逐帧列出时间，用“未取到”列出缺失的时间点和原因。全部取不到时返回错误。
+
+取帧会预留 5 秒生成图片。若单次读取超时设为 5 秒或更短，取帧会直接超时。建议先使用默认的 60 秒。
+
+实测 B站 6 帧约 18 秒、35 MiB，抖音 8 帧约 21 秒、34 MiB，TikTok 6 帧约 9 秒、17 MiB。播放器按范围读取 29 MiB 的直链 MP4 时，8 帧约 20 秒、13 MiB。另一个 69.5 MiB 的 MP4 两次分别取到 6/6 帧（9.4 秒、8.3 MiB）和 5/6 帧（24 秒、6.5 MiB）。实际耗时、下载量和成功帧数随视频与网络而变。
 
 ## B站简介与评论
 
@@ -359,7 +396,7 @@ surfing_read_page({ url: "https://example.org/image.png" })
 
 在 YouTube 视频页滚到评论区，或在全屏后点击评论按钮，可以查看公开评论。扩展通过固定的 YouTube 接口匿名读取评论，响应计入本次下载量。
 
-`visual` 模式的读取（网页截图、图片和 PDF 页面，包括单独传 `page` 和按钮重放）、`auto` 转为截图的读取，以及需要在浏览器中打开视频页的概览和评论（如抖音），使用「视觉读取和视频页下载上限」，默认 48 MiB；B站接口、TikTok 评论、搜索、短链解析和其他读取使用「单次读取下载上限」，默认 8 MiB。`visual` 模式从第一个请求起按视觉上限计数。其他读取先按单次读取下载上限计数，转入截图或打开视频页时改按视觉上限检查已下载的总量；`auto` 读图片直链和 PDF 返回图片，但不改用视觉上限。渲染后的网页 HTML 仍受单次读取下载上限约束。提示下载量触及上限时，在配置页调大对应的上限。
+`visual` 模式的读取（网页截图、图片和 PDF 页面，包括单独传 `page` 和按钮重放）、`auto` 转为截图的读取，以及需要在浏览器中打开视频页的概览、评论和画面（如抖音），使用「视觉读取和视频页下载上限」，默认 48 MiB；B站接口、TikTok 评论、搜索、短链解析和其他读取使用「单次读取下载上限」，默认 8 MiB。`visual` 模式从第一个请求起按视觉上限计数。其他读取先按单次读取下载上限计数，转入截图或打开视频页时改按视觉上限检查已下载的总量；`auto` 读图片直链和 PDF 返回图片，但不改用视觉上限。渲染后的网页 HTML 仍受单次读取下载上限约束。提示下载量触及上限时，在配置页调大对应的上限。
 
 在“网上冲浪”的配置页调整每次返回量、字幕分组，以及读取和缓存限制。
 
@@ -386,7 +423,7 @@ surfing_read_page({ url: "https://example.org/image.png" })
 - B站匿名读取 AI 字幕时，接口有时不返回字幕，重试后报“本次未取得 Pn 字幕（已尝试3次）。”（默认重试设置下为 3 次），稍后再读通常能取到。
 - YouTube 评论只能以页面截图查看。
 - TikTok 概览直接读取视频页内嵌的数据；网站改变页面结构后会改为渲染页面读取，耗时增加。
-- 不读取音频、视频画面或 Office 文件。网页和 PDF 的视觉读取由当前模型理解返回的图片，不另调 OCR 服务。
+- 不读取音频或 Office 文件。网页和 PDF 的视觉读取由当前模型理解返回的图片，不另调 OCR 服务。
 - 萌娘百科条目页目前对本扩展的阅读器返回 Cloudflare 验证页，编号打开时回执为“网页未允许本次公开读取。”。`surfing_search_all` 中的摘要来自官方接口，不受影响。
 - 萌娘百科和百度百科按词条名精确查询，不是全文搜索。贴吧跨页可能出现上游重复帖子。
 - QQ 分享卡片缺少链接时，来源为 B站或哔哩哔哩且有标题，可按标题搜索并核对候选；来源无法确定时，需提供 BV号或视频链接，或明确要求按标题在 B站搜索。
