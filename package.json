@@ -1,6 +1,6 @@
 {
   "name": "cortico-world-surfing",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "type": "module",
   "description": "读取公开网页正文、网页截图、图片直链与 PDF 页面，以及视频概览、B站字幕和视频评论。支持B站、贴吧与百科站点搜索、缩写释义、分段续读。",
   "author": "DTMosken",
