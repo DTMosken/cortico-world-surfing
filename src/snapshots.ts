@@ -155,6 +155,7 @@ export class SnapshotCache {
     const header = material.header ? [...material.header] : kindHeader(material, pageRef);
     if (scope.kind === 'web-section') header.push(`章节：${line(scope.anchor)}`);
     if (scope.extraction === 'screenshot') header.push(`网页截图：第 ${scope.page}/${scope.pages} 屏（当前已加载）；纵向位置 ${scope.y} 像素；每次指定 page 会重新加载网页。`);
+    if (scope.loading) header.push(scope.extraction === 'screenshot' ? '页面仍在加载，截图可能不完整。' : '页面仍在加载，正文可能不完整。');
     if (scope.kind === 'pdf') header.push(`PDF：第 ${scope.page}/${scope.pages} 页。`);
     if (scope.extraction === 'screenshot' || scope.kind === 'pdf')
       header.push('查看其他页：沿用 pageRef，传 page 页码；文字续读仍使用 cursor。');

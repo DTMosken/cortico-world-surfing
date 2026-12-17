@@ -14,6 +14,12 @@ export class ReadError extends Error {
   constructor(readonly kind: FailureKind, message: string) { super(message); }
 }
 
+export class DownloadLimitError extends ReadError {
+  constructor(readonly higherVisualLimit: boolean) {
+    super('source_limit', '单次读取的下载量已触及配置上限。');
+  }
+}
+
 export function asReadError(error: unknown): ReadError {
   if (error instanceof ReadError) return error;
   if (error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name))
@@ -35,6 +41,7 @@ export interface GetOptions {
 }
 export interface ReadOperation {
   readonly signal: AbortSignal;
+  readonly renderDeadline?: number;
   readonly downloadedBytes: number;
   get(url: string, options?: GetOptions): Promise<PublicResponse>;
   /** Sends once and returns a redirect response as is, so the body never reaches a second host. */
@@ -114,10 +121,12 @@ class Operation implements ReadOperation {
   private readonly controller = new AbortController();
   private readonly proxyRanges: AddressRange[];
   readonly signal: AbortSignal;
+  readonly renderDeadline: number;
   downloadedBytes = 0;
   private maxDownloadBytes: number;
 
   constructor(private readonly resolve: Resolver, private readonly limits: NetworkLimits, parent?: AbortSignal) {
+    this.renderDeadline = performance.now() + limits.requestTimeoutMs - Math.min(4000, limits.requestTimeoutMs / 3);
     this.signal = AbortSignal.any([this.controller.signal, AbortSignal.timeout(limits.requestTimeoutMs), ...(parent ? [parent] : [])]);
     this.proxyRanges = limits.proxyCompatibility ? [...commonProxyRanges(), ...parseAddressRanges(limits.customProxyRanges ?? '')] : [];
     this.maxDownloadBytes = limits.maxDownloadBytes;
@@ -133,7 +142,7 @@ class Operation implements ReadOperation {
   accountBytes(bytes: number): void {
     this.downloadedBytes += bytes;
     if (this.downloadedBytes > this.maxDownloadBytes)
-      throw new ReadError('source_limit', '单次读取的下载量已触及配置上限。');
+      throw new DownloadLimitError((this.limits.maxVisualDownloadBytes ?? 0) > this.maxDownloadBytes);
   }
 
   async connect(input: string): Promise<Socket> {

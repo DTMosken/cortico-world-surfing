@@ -1,4 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, vi } from 'vitest';
@@ -65,6 +68,27 @@ test('短视频评论沿用参数加 cursor 取得下一批，重读同一游标
     expect(await read(args)).toEqual(second);
     expect(op.requests).toHaveLength(2);
   } finally { await world.stop(); }
+});
+
+test('截图带 mode visual 点击时按引用执行按钮操作', async () => {
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { 'content-type': 'text/html' });
+    response.end('<button onclick="this.textContent=\'Done\'">Start</button>');
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const url = `http://example.org:${(server.address() as AddressInfo).port}/buttons`;
+  const ctx = context();
+  ctx.cfg.network.proxyCompatibility = true;
+  ctx.cfg.network.customProxyRanges = '127.0.0.0/8';
+  const world = new SurfingWorld(ctx, new PublicClient(async () => [{ address: '127.0.0.1', family: 4 }]));
+  const tool = world.tools()[0];
+  const call = { role: 'test', log: {} as never };
+  try {
+    const first = result(await tool.handler({ url, mode: 'visual' }, call));
+    const clicked = await tool.handler({ pageRef: first.pageRef, buttonId: 'B1', mode: 'visual' }, call);
+    expect(clicked).toMatchObject({ text: expect.stringContaining('[B1] Done'), blobs: [expect.objectContaining({ mime: 'image/png' })] });
+  } finally { await world.stop(); server.close(); }
 });
 
 test('视觉工具回执携带图片，PDF pageRef 翻页复用原件且不改变旧回执', async () => {
@@ -211,7 +235,7 @@ test('长简介在预算内从缓存续读，无字幕也能完整恢复原文',
   const tool = world.tools().find(tool => tool.name === 'surfing_read_bili')!;
   const call = { role: 'test', log: {} as never }; const args = { bvid: 'BV1aa411a7aa', mode: 'info' };
   try {
-    let page = result(await tool.handler(args, call)); let content = page.content;
+    let page = result(await tool.handler({ ...args, cid: 999 }, call)); let content = page.content;
     expect(page.failed).toBe(false); expect(page.nextCursor).toBeTruthy();
     fixture.offline = true;
     while (page.nextCursor) {
@@ -237,7 +261,7 @@ test('长评论先读完缓存原文，再取得平台下一批；重放边界�
       expect(page.failed).toBe(false);
       expect(estimateTokens(page.text)).toBeLessThanOrEqual(ctx.cfg.reading.maxResponseEstimatedTokens);
       const cursor = page.nextCursor;
-      page = result(await tool.handler({ ...args, cursor }, call));
+      page = result(await tool.handler({ ...args, cid: 999, cursor }, call));
       if (fixture.commentRequests.length > 1) { boundary = cursor; break; }
       firstBatch += page.content;
     }
@@ -274,10 +298,29 @@ test('评论游标绑定视频、排序、根评论和工具；非法参数不�
     }
     expect(result(await comments.handler({ ...args, mode: 'info', cursor: first.nextCursor }, call)).failed).toBe(true);
     expect(result(await comments.handler({ bvid: args.bvid, cursor: first.nextCursor }, call)).failed).toBe(true);
-    for (const changed of [{ root: 123 }, { root: '../bad' }, { sort: 'unknown' }, { root: '123', sort: 'hot' },
-      { mode: 'unknown' }, { mode: 'info', sort: 'hot' }, { mode: undefined, root: '123' }, { cid: 200 }])
+    for (const changed of [{ root: 123 }, { root: '../bad' }, { sort: 'unknown' }, { root: '123', sort: 'unknown' },
+      { mode: 'unknown' }, { mode: 'info', sort: 'hot' }, { mode: undefined, root: '123' }])
       expect(result(await comments.handler({ ...args, ...changed }, call)).failed).toBe(true);
     expect(fixture.requests).toBe(requests);
+  } finally { await world.stop(); }
+});
+
+test('楼中楼带排序读取，续读时可省略排序', async () => {
+  const fixture = new PlatformFixture();
+  const world = new SurfingWorld(context(), new FixtureClient(fixture));
+  const tool = world.tools().find(tool => tool.name === 'surfing_read_bili')!;
+  const args = { bvid: 'BV1aa411a7aa', mode: 'comments', root: '123' };
+  const call = { role: 'test', log: {} as never };
+  try {
+    const first = result(await tool.handler({ ...args, sort: 'time' }, call));
+    expect(first.content).toContain('楼中楼第1页。');
+    expect(first.nextCursor).toBeDefined();
+    const second = result(await tool.handler({ ...args, cursor: first.nextCursor }, call));
+    expect(second.content).toContain('楼中楼第2页。');
+    expect(fixture.commentRequests).toEqual([
+      { position: 1, sort: 'thread', root: args.root },
+      { position: 2, sort: 'thread', root: args.root },
+    ]);
   } finally { await world.stop(); }
 });
 
@@ -450,7 +493,9 @@ test('主agent按正文编号打开目标页，目标 pageRef 续读不再请求
     client.offline = true;
     ctx.cfg.reading.maxResponseEstimatedTokens = 2048;
     while (target.nextCursor) {
-      target = result(await read.handler({ pageRef: targetRef, cursor: target.nextCursor }, call));
+      const args = { pageRef: targetRef, cursor: target.nextCursor };
+      target = result(await read.handler(args, call));
+      expect(result(await read.handler({ ...args, mode: 'visual' }, call))).toEqual(target);
       expect(target.failed).toBe(false); expect(target.pageRef).toBe(targetRef);
       expect(estimateTokens(target.text)).toBeLessThanOrEqual(ctx.cfg.reading.maxResponseEstimatedTokens);
       restored += target.content;

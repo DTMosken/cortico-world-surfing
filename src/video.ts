@@ -44,7 +44,7 @@ const textModeTable = {
   subtitles: { label: '字幕' },
   comments: { label: '评论', screenshot: {
     note: '此来源以页面截图查看评论；翻屏、点按钮和续读文字用 surfing_read_page。',
-    tool: '其他来源返回页面截图，翻屏、点按钮和续读截图里的文字用回执的 pageRef 调 surfing_read_page。',
+    tool: '其他来源返回截图，后续用 pageRef 调 surfing_read_page。',
   } },
 } satisfies Record<string, VideoTextModeInfo>;
 export type VideoTextMode = keyof typeof textModeTable;

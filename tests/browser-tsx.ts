@@ -32,7 +32,7 @@ test('tsx 下选择主视频、定位两帧并拼图', async t => {
   assert.equal(sheet.bytes.readUInt16BE(0), 0xffd8);
 });
 
-test('tsx 下识别并点击按钮、翻屏截图', async t => {
+test('tsx 下检查遮挡层、识别并点击按钮、翻屏截图', async t => {
   const page = await browser.newPage();
   t.after(() => page.close());
   await page.setContent('<button onclick="document.title=this.innerText">More</button><main style="height:200vh"></main>');

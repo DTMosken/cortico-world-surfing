@@ -1,4 +1,5 @@
 // Playwright serializes each function without its module. Keep helpers inside their caller.
+export { inspectOverlays, type VisualOverlay } from './visual-overlay.ts';
 
 export function mainVideo(poll: { visibleSince?: number }) {
   const area = (v: HTMLVideoElement) => {

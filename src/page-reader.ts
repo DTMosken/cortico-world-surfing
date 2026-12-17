@@ -1,5 +1,5 @@
 import { Worker } from 'node:worker_threads';
-import { ReadError, asReadError, validatePublicUrl, waitWithSignal, type FailureKind, type ReadOperation, type PublicResponse } from './network.ts';
+import { DownloadLimitError, ReadError, asReadError, validatePublicUrl, waitWithSignal, type FailureKind, type ReadOperation, type PublicResponse } from './network.ts';
 import { createServer } from 'node:net';
 import { chromium, type Browser, type BrowserContext, type Page, type Request, type Route } from 'playwright';
 import { getDomain } from 'tldts';
@@ -12,7 +12,7 @@ import { attachBrowserNetwork } from './browser-network.ts';
 import { isVideoFile, matchVideo, videoPage, type OpenVideo, type ResolvedVideo, type VideoOverview } from './video.ts';
 import { overviewMaterial } from './video-read.ts';
 
-import { captureScreen, type VisualStep, type VisualButton } from './visual-page.ts';
+import { captureScreen, renderWait, type VisualStep } from './visual-page.ts';
 
 export interface PageReadOptions { mode: 'auto' | 'text' | 'visual'; page: number; maxImageDimension: number; steps?: VisualStep[]; afterClick?: boolean }
 const defaultOptions: PageReadOptions = { mode: 'auto', page: 1, maxImageDimension: SURFING_DEFAULTS.reading.maxImageDimension };
@@ -48,6 +48,11 @@ export class PageReader {
     document?: PublicResponse): Promise<Material> {
     const original = validatePublicUrl(input);
     if (options.mode === 'visual') operation.useVisualLimit();
+    const downloadError = (error: unknown) => {
+      if (options.mode === 'auto' && error instanceof DownloadLimitError && error.higherVisualLimit)
+        return new ReadError(error.kind, error.message + '可改用 mode:"visual" 读取截图。');
+      return error;
+    };
     // A text read of a registered video link, also after redirects, returns the overview of `surfing_read_video`
     // as a webpage, so its receipt has a pageRef.
     const overview = (options.mode === 'auto' || options.mode === 'text') && !savedPdf && !options.steps;
@@ -60,7 +65,7 @@ export class PageReader {
     const video = overview ? matchVideo(original.href) : undefined;
     if (video) return videoOverview({ target: video });
     const response = savedPdf ? { url: original.href, status: 200, headers: { 'content-type': 'application/pdf' }, body: Buffer.from(savedPdf) }
-      : document ?? await operation.get(original.href);
+      : document ?? await operation.get(original.href).catch(error => { throw downloadError(error); });
     if (response.status !== 200) throw new ReadError(response.status === 404 ? 'not_found' : 'access_denied', '网页未允许本次公开读取。');
     const target = validatePublicUrl(response.url);
     if (!target.hash) target.hash = original.hash;
@@ -128,9 +133,10 @@ export class PageReader {
         delete material.scope.mayNeedRendering;
         material.scope.extraction = 'rendered-html';
         material.scope.renderingProvider = provider;
+        if (rendered.loading) material.scope.loading = true;
       } catch (renderError) {
-        if (!staticMaterial || operation.signal.aborted) throw renderError;
-        const failure = asReadError(renderError);
+        if (!staticMaterial || operation.signal.aborted) throw downloadError(renderError);
+        const failure = asReadError(downloadError(renderError));
         material = staticMaterial; delete material.scope.mayNeedRendering;
         material.sourceTruncated = true; material.truncationReason = 'rendering_unavailable';
         material.scope.renderingStatus = failure.kind; material.scope.renderingReason = failure.message;
@@ -175,7 +181,8 @@ function directImageMime(bytes: Buffer): string | undefined {
 
 interface RenderedPage {
   html: string; url: string;
-  image?: { bytes: Uint8Array; page: number; pages: number; y: number; title: string; buttons: VisualButton[] };
+  loading?: boolean;
+  image?: Awaited<ReturnType<typeof captureScreen>>;
 }
 
 function withActualUrl(material: Material, entry: string): Material {
@@ -185,10 +192,17 @@ function withActualUrl(material: Material, entry: string): Material {
 
 function screenshotMaterial(input: string, rendered: RenderedPage, steps: VisualStep[] = []): Material {
   const image = rendered.image!;
+  const lines = [...image.removed];
+  if (image.overlays.length) {
+    lines.push('待定遮挡层：沿用 pageRef，传 overlayId 指定移除。');
+    image.overlays.forEach((o,i) => lines.push(`[O${i+1}] ${o.evidence}`));
+  }
+  image.buttons.forEach((b,i) => lines.push(`[B${i+1}] ${b.label}${b.occurrence ? ` #${b.occurrence}` : ""}`));
   return { kind: 'page', key: pageKey(input), source: rendered.url, title: image.title || '网页截图',
-    visual: { entry: input, steps, buttons: image.buttons, page: image.page },
-    units: image.buttons.length ? [{kind: 'text', text: image.buttons.map((b,i) => `[B${i+1}] ${b.label}${b.occurrence ? ` #${b.occurrence}` : ""}`).join('\n')}] : [],
-    scope: { kind: 'web-page', extraction: 'screenshot', page: image.page, pages: image.pages, y: image.y },
+    visual: { entry: input, steps, buttons: image.buttons, overlays: image.overlays, page: image.page, current: image.current },
+    units: lines.length ? [{kind: 'text', text: lines.join('\n')}] : [],
+    scope: { kind: 'web-page', extraction: 'screenshot', page: image.page, pages: image.pages, y: image.y,
+      ...(rendered.loading || image.loading ? {loading:true} : {}) },
     image: { bytes: image.bytes, mime: 'image/png', name: `screen-${image.page}.png`,
       fallbackText: `网页第 ${image.page}/${image.pages} 屏，纵向位置 ${image.y} 像素；来源 ${rendered.url}` } };
 }
@@ -276,17 +290,23 @@ export class Renderer {
     options = defaultOptions, capture?: (html: string, url: string) => Promise<boolean>, hooks?: PageHooks): Promise<RenderedPage> {
     return this.open(input, operation, initialDocument, capture ? 'capture' : 'text', options.maxImageDimension, () => hooks,
       async (page, collected) => {
-        const idle = page.waitForLoadState('networkidle', { timeout: 0 });
-        const loaded = collected ? await Promise.race([collected.catch(() => idle), idle]) : await idle;
+        const budget = renderWait(operation.renderDeadline);
+        let contentReady = false;
+        await budget.wait(async () => {
+          await page.waitForLoadState('domcontentloaded', { timeout: 0 });
+          const idle = page.waitForLoadState('networkidle', { timeout: 0 });
+          const loaded = collected ? await Promise.race([collected.catch(() => idle), idle]) : await idle;
+          contentReady = !!loaded;
+        });
         operation.signal.throwIfAborted();
         const html = limitRenderedHtml(await page.content(), maxBytes);
         const finalUrl = validatePublicUrl(page.url()).href;
         if (capture && await capture(html, finalUrl)) {
           operation.useVisualLimit();
-          const image = await captureScreen(page, options.page, options.steps ?? [], !!options.afterClick, !!loaded);
-          return { html, url: validatePublicUrl(page.url()).href, image };
+          const image = await captureScreen(page, options.page, options.steps ?? [], !!options.afterClick, contentReady, budget);
+          return { html, url: validatePublicUrl(page.url()).href, image, loading: budget.loading };
         }
-        return { html, url: finalUrl };
+        return { html, url: finalUrl, loading: budget.loading };
       });
   }
 
@@ -384,7 +404,7 @@ export class Renderer {
       const collected = mode === 'text' ? undefined : hooks?.collect?.(page);
       // The context also closes this waiter when navigation fails or the read is cancelled.
       void collected?.catch(() => {});
-      await page.goto(target.href, { waitUntil: mode === 'collect' ? 'commit' : 'domcontentloaded', timeout: 0 });
+      await page.goto(target.href, { waitUntil: 'commit', timeout: 0 });
       const result = await finish(page, collected);
       if (navigationError) throw navigationError;
       return result;

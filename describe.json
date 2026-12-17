@@ -2,7 +2,7 @@
   "tools": [
     {
       "name": "surfing_read_page",
-      "description": "读取公开网页、图片直链、PDF 和 surfing_search_all 回执。url 初读；pageRef 与 linkId 打开编号链接；pageRef 与 cursor 续读文字，不带 mode/page。auto 优先读网页正文，无正文时截图；图片直接返回，PDF 按页返回文字和页面图片。visual 主动截图或查看 PDF 指定页，每次一张图；text 只取文字。B站、YouTube、TikTok、抖音的视频链接在 auto 和 text 下返回 surfing_read_video 的概览。截图的 buttonId 可点击按钮。pageRef 加 mode/page 可重新选择阅读方式或页码，网页重新加载，PDF 使用缓存原件。网页截图和 PDF 需要本机 Headless Shell，图片直链不需要；供应商需启用图像输入。仅接受公开域名。",
+      "description": "读取公开网页、图片直链或 PDF。初读传 url，后续用 pageRef。B站、YouTube、TikTok、抖音的视频链接在 auto 和 text 下返回概览。截图和 PDF 需本机 Headless Shell。截图前自动移除识别出的登录框和操作提示。翻屏或操作会重载网页，PDF 翻页复用原件。",
       "parameters": {
         "type": "object",
         "additionalProperties": false,
@@ -22,6 +22,11 @@
                   "required": [
                     "buttonId"
                   ]
+                },
+                {
+                  "required": [
+                    "overlayId"
+                  ]
                 }
               ]
             }
@@ -40,6 +45,11 @@
                 {
                   "required": [
                     "buttonId"
+                  ]
+                },
+                {
+                  "required": [
+                    "overlayId"
                   ]
                 }
               ]
@@ -69,12 +79,47 @@
                 },
                 {
                   "required": [
-                    "mode"
+                    "page"
+                  ]
+                },
+                {
+                  "required": [
+                    "overlayId"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "required": [
+              "pageRef",
+              "overlayId"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "url"
+                  ]
+                },
+                {
+                  "required": [
+                    "linkId"
+                  ]
+                },
+                {
+                  "required": [
+                    "cursor"
                   ]
                 },
                 {
                   "required": [
                     "page"
+                  ]
+                },
+                {
+                  "required": [
+                    "buttonId"
                   ]
                 }
               ]
@@ -101,6 +146,11 @@
                   "required": [
                     "buttonId"
                   ]
+                },
+                {
+                  "required": [
+                    "overlayId"
+                  ]
                 }
               ]
             }
@@ -110,27 +160,32 @@
           "url": {
             "type": "string",
             "maxLength": 8192,
-            "description": "公开 HTTP(S) 网页、图片或 PDF URL。"
+            "description": "公开域名的 HTTP(S) 网址。"
           },
           "pageRef": {
             "type": "string",
             "maxLength": 256,
-            "description": "网页、surfing_search_all 或 surfing_read_video 截图回执中的 pageRef；打开链接时用原页引用，续读时用目标页引用。"
+            "description": "网页、搜索或评论截图回执中的引用。打开链接用原页引用，续读用目标页引用。"
           },
           "linkId": {
             "type": "string",
             "pattern": "^L[1-9][0-9]*$",
-            "description": "打开回执中的编号，如 L1；需配合该回执的 pageRef，不带 cursor。"
+            "description": "打开编号链接或更多贴吧结果，如 L1。"
           },
           "cursor": {
             "type": "string",
             "maxLength": 256,
-            "description": "沿用回执末尾的续读 cursor。"
+            "description": "回执末尾的续读游标。"
           },
           "buttonId": {
             "type": "string",
             "pattern": "^B[1-9][0-9]*$",
-            "description": "用截图的 pageRef 和按钮编号（如 B1）点击并查看结果。"
+            "description": "点击截图按钮，如 B1，返回新截图。"
+          },
+          "overlayId": {
+            "type": "string",
+            "pattern": "^O[1-9][0-9]*$",
+            "description": "移除待定遮挡层，如 O1，返回新截图。"
           },
           "mode": {
             "type": "string",
@@ -139,12 +194,12 @@
               "text",
               "visual"
             ],
-            "description": "默认 auto；visual 查看画面，text 只读文字。续读 cursor 时省略。"
+            "description": "auto（默认）优先正文，无正文时尝试截图。visual 看截图或 PDF 页，text 只读文字。续读、点击或移除时忽略。"
           },
           "page": {
             "type": "integer",
             "minimum": 1,
-            "description": "从 1 开始的 PDF 页码或网页屏号，默认 1；单独指定时使用 visual。续读 cursor 时省略。"
+            "description": "PDF 页码或网页屏号，从 1 开始。未传 mode 时用 visual。与 cursor 互斥。"
           }
         }
       },
@@ -154,7 +209,7 @@
     },
     {
       "name": "surfing_read_bili",
-      "description": "匿名读取 B站视频材料，提供 BV、aid 或视频链接。mode 默认 subtitles，读人工或 AI 字幕原文，可用 cid 或 URL 中的 p 选择分P，未取得字幕不代表无音频；info 读简介、标题、UP主和分P目录；comments 读评论原文、作者、时间、点赞数和 rpid，含置顶和楼中楼预览。沿用目标、mode、sort、root 和 cursor 续读，首次传了 cid 时也带 cid。B站视频也可用 surfing_read_video 读概览、字幕和评论；需要 info、分P的 cid，或已知 aid 时用本工具。",
+      "description": "匿名读取 B站视频。提供 bvid、aid 或 url。已知 aid 或需查分P的 cid 时用此工具。沿用原参数加 cursor 续读。",
       "parameters": {
         "type": "object",
         "additionalProperties": false,
@@ -175,12 +230,6 @@
             ]
           }
         ],
-        "not": {
-          "required": [
-            "sort",
-            "root"
-          ]
-        },
         "properties": {
           "bvid": {
             "type": "string",
@@ -190,12 +239,12 @@
           "aid": {
             "type": "integer",
             "minimum": 1,
-            "description": "稿件 aid；不知道时只给 BV 或 URL。"
+            "description": "B站稿件数字 ID。"
           },
           "url": {
             "type": "string",
             "maxLength": 8192,
-            "description": "B站视频长链或 b23.tv 短链，可直接使用分享卡片中的链接。"
+            "description": "B站视频链接或 b23.tv 短链。"
           },
           "mode": {
             "type": "string",
@@ -204,12 +253,12 @@
               "info",
               "comments"
             ],
-            "description": "subtitles 字幕（默认），info 简介，comments 评论。"
+            "description": "subtitles 人工或 AI 字幕（默认），info 标题、简介、UP主和分P目录（含 cid），comments 评论（含 rpid、置顶和回复预览）。"
           },
           "cid": {
             "type": "integer",
             "minimum": 1,
-            "description": "字幕分P的 cid；省略时按 URL 的 p 或第1P读取。"
+            "description": "仅字幕选分P，默认用链接中的 p 或第1P。"
           },
           "sort": {
             "type": "string",
@@ -217,17 +266,17 @@
               "hot",
               "time"
             ],
-            "description": "仅 comments：hot 为热门（默认），time 为最新；楼中楼不指定。"
+            "description": "仅 comments，hot 热门（默认），time 最新。传 root 时忽略。"
           },
           "root": {
             "type": "string",
             "pattern": "^[1-9][0-9]{0,19}$",
-            "description": "仅 comments：读取该根评论楼中楼，填 rpid 字符串；省略时读取视频评论区。"
+            "description": "仅 comments，填根评论的 rpid 字符串读回复。"
           },
           "cursor": {
             "type": "string",
             "maxLength": 256,
-            "description": "沿用回执末尾的续读 cursor。"
+            "description": "回执末尾的续读游标。"
           }
         }
       },
@@ -237,7 +286,7 @@
     },
     {
       "name": "surfing_search_bili",
-      "description": "独立搜索 B站视频，返回标题、BV、UP主与时长。明确要求找视频时调用；查梗或概念可使用“关键词 梗知识”。可用 cursor 继续。",
+      "description": "按关键词搜 B站视频，返回标题、BV 号、UP主和时长。沿用 query 加 cursor 翻页。",
       "parameters": {
         "type": "object",
         "additionalProperties": false,
@@ -253,7 +302,7 @@
           "cursor": {
             "type": "string",
             "maxLength": 256,
-            "description": "沿用回执末尾的续读 cursor。"
+            "description": "回执末尾的续读游标。"
           }
         }
       },
@@ -263,7 +312,7 @@
     },
     {
       "name": "surfing_search_all",
-      "description": "在 B站、贴吧、萌娘百科、百度百科并行查找关键词，并把 query 中的字母和数字片段交给 nbnhhsh 查缩写候选，返回短材料，不含通用网页。B站候选的 BV号交给 surfing_read_video；缩写候选只有文本，由网友贡献，需按上下文判断；其余结果带 [L#]，用回执的 pageRef 和 linkId 调用 surfing_read_page 打开原文或取得更多贴吧结果。省略 sources 时查询配置中启用的来源。",
+      "description": "查指定站点的摘要和缩写释义，不含通用网页搜索。用回执中的 pageRef 和 linkId 调 surfing_read_page 打开 [L#] 或更多贴吧结果。",
       "parameters": {
         "type": "object",
         "additionalProperties": false,
@@ -290,7 +339,7 @@
                 "nbnhhsh"
               ]
             },
-            "description": "只查询这些来源。"
+            "description": "bili B站、tieba 贴吧、moegirl 萌娘百科、baike 百度百科、nbnhhsh 字母数字缩写。默认查已启用的来源。"
           }
         }
       },
@@ -300,7 +349,7 @@
     },
     {
       "name": "surfing_read_video",
-      "description": "读取视频。登记站点为B站、YouTube、TikTok、抖音，其他链接按落地网址识别。默认 overview 按可用性返回标题、作者、时长、简介、分P和可读取清单；清单列出来源支持的读取，不保证该视频有字幕。字幕和评论按清单传 mode 读取。subtitles 读B站的字幕原文。comments 读B站、TikTok、抖音的评论原文；其他来源返回页面截图，翻屏、点按钮和续读截图里的文字用回执的 pageRef 调 surfing_read_page。frames 尝试看点播视频画面，返回单帧或按时间排列的拼图。分P用链接中的 p，不传 part、sort、replyTo 或 cursor。概览、字幕和文字评论沿用原参数加 cursor 续读。",
+      "description": "读取视频概览、字幕、评论或画面。subtitles 读B站的字幕原文。comments 读B站、TikTok、抖音的评论原文；其他来源返回截图，后续用 pageRef 调 surfing_read_page。frames 看点播画面，默认在所选范围内均匀取 6 帧，或用 timesSec 指定时刻。多帧按时间拼图，每格标实际秒数。分P用链接中的 p。概览、字幕和文字评论沿用原参数加 cursor 续读。",
       "parameters": {
         "type": "object",
         "additionalProperties": false,
@@ -397,7 +446,7 @@
           "video": {
             "type": "string",
             "maxLength": 8192,
-            "description": "视频链接或分享短链；B站也可给视频 ID。"
+            "description": "视频页或分享短链，B站也可给视频 ID。视频文件直链用 frames。"
           },
           "mode": {
             "type": "string",
@@ -407,23 +456,23 @@
               "comments",
               "frames"
             ],
-            "description": "overview 概览（默认），subtitles 字幕，comments 评论，frames 看画面。"
+            "description": "默认 overview，返回可取得的标题、作者、时长、简介、分P和可读取清单。列出字幕不保证能读到。"
           },
           "startSec": {
             "type": "number",
             "minimum": 0,
-            "description": "仅 frames，取样起点（秒），默认 0。"
+            "description": "仅 frames，起始秒数，默认 0。"
           },
           "endSec": {
             "type": "number",
             "exclusiveMinimum": 0,
-            "description": "仅 frames，取样终点（秒），须大于起点，默认到片尾。"
+            "description": "仅 frames，结束秒数，须大于起点，默认到片尾。"
           },
           "count": {
             "type": "integer",
             "minimum": 1,
             "maximum": 8,
-            "description": "仅 frames，等分取样范围，取各段中点，默认 6 帧。"
+            "description": "仅 frames，将所选范围等分为 count 段，各取中点，默认 6 帧。"
           },
           "timesSec": {
             "type": "array",
@@ -434,12 +483,12 @@
               "type": "number",
               "minimum": 0
             },
-            "description": "仅 frames，按严格递增的秒数指定时间点，可带小数。与 startSec、endSec、count 互斥。"
+            "description": "仅 frames，严格递增的秒数。看单帧用 [12.5]，对比用 [3, 12.5, 18]。与 startSec、endSec、count 互斥。"
           },
           "part": {
             "type": "integer",
             "minimum": 1,
-            "description": "仅B站的 subtitles：从 1 开始的分P序号；省略时按链接的 p 或第1P。"
+            "description": "仅B站字幕，分P从 1 开始，默认用链接中的 p 或第1P。"
           },
           "sort": {
             "type": "string",
@@ -447,17 +496,17 @@
               "hot",
               "time"
             ],
-            "description": "仅B站的 comments：hot 为热门（默认），time 为最新；读回复时不指定。"
+            "description": "仅B站评论，hot 热门（默认），time 最新。与 replyTo 互斥。"
           },
           "replyTo": {
             "type": "string",
             "pattern": "^[1-9][0-9]{0,19}$",
-            "description": "仅B站的 comments：读取该根评论的回复，填评论回执中的 ID 字符串。"
+            "description": "仅B站评论，填根评论 ID 字符串读回复。"
           },
           "cursor": {
             "type": "string",
             "maxLength": 256,
-            "description": "沿用回执末尾的续读 cursor。"
+            "description": "回执末尾的续读游标。"
           }
         }
       },
@@ -472,7 +521,7 @@
       "key": "worlds.surfing.envPrompt",
       "title": "网上冲浪环境提示词",
       "role": "envPrompt",
-      "content": "单次回执上限为 {{surfing.maxResponseEstimatedTokens}} 估算 token；读B站字幕时，字幕按约 {{surfing.subtitleGroupSec}} 秒分组，时间范围属于整组原句，分页可能截在组内。\n\n你手头有五个冲浪工具，按需组合，**严禁后台遍历整站**：\n1. **查黑话/百科/贴吧（主用）**：调 `surfing_search_all` 并行查B站、贴吧、萌娘、百度百科和缩写释义。它只返回短摘要：\n   - 看到想细读的贴吧帖子、百科词条（带 `[L#]` 编号），用回执里的 `pageRef` + `linkId` 调 `surfing_read_page` 打开原文（或点“更多贴吧结果”翻页，此时不带 cursor）。\n   - 看到合适的B站视频候选，拿 BV号 交给 `surfing_read_video`。\n   - 缩写候选（`nbnhhsh`）只列前几个，由网友贡献，“可能是”只是猜测。多义时按上下文选，选不出就接着查或问群友。\n   - 知道该往哪查时用 `sources` 选几个。各来源有重叠：拼音或字母缩写可看 `nbnhhsh`，二次元和游戏角色设定可看 `moegirl`，通用词义可看 `baike`，这词在活人嘴里怎么用，`tieba` 的讨论和 `bili` 的字幕、评论都能看。\n2. **找视频/深扒梗**：仅模糊提到视频时不搜；只有在**明确要求看视频**，或**B站分享卡片缺链接但有标题**时，调 `surfing_search_bili` 搜索并核对标题、UP主与时长（查概念或梗也可以搜“关键词 梗知识”）。候选不明就问群友，来源不明时不瞎猜平台。\n3. **看视频**：拿到视频链接、分享短链或 BV号后调 `surfing_read_video`。\n   - 先读概览（默认），看标题、简介、分P和“可读取”清单。清单列的是来源支持的读取，不保证有字幕。\n   - 读字幕用 `mode: \"subtitles\"`，`part` 或链接中的 `p` 选分P；读不到字幕不代表没声音。\n   - 看画面用 `mode: \"frames\"`，默认全片均匀取 6 帧。用 `startSec`、`endSec` 限定秒数范围，`count` 选 1–8 帧。也可单独用 `timesSec` 指定 1–8 个递增时间点。多帧拼成一张图，格下标呈现秒。看细节用单个时间点取单张，分P用链接中的 `p`。\n   - **看评论区往往比看正片更懂梗**：用 `mode: \"comments\"` 读评论。B站评论含置顶和楼中楼预览，可用 `sort` 看最新、`replyTo` 读某条评论的回复。\n   - 概览、字幕和文字评论长时沿用原参数加 `cursor` 续读。清单写“评论（截图）”时返回页面截图，翻屏、点按钮和续读截图里的文字都用回执的 `pageRef` 调 `surfing_read_page`。\n   - `surfing_read_bili` 的 `info` 可查B站各分P的 `cid`；已知 `aid` 可作为它的输入。\n4. **读网页、图片和 PDF**：用 `surfing_read_page`（传 `url`）初读；网页默认提取正文，没有正文时尝试截图。需要看图表、排版或 Canvas 时，传 `mode: \"visual\"`。图片直链返回原图；PDF 每次返回一页的文字和图片。沿用 `pageRef` 加 `page` 查看其他 PDF 页或网页屏；网页会重新加载并逐屏滚动，滚动后屏数可能增加。要翻到下一页、展开评论、切换全屏或关闭挡住画面的弹窗，用当前截图的 `pageRef` 和按钮的 `buttonId`（如 B1）；后续用新回执的引用。PDF 使用缓存原件。长文字仍用 `pageRef` + `cursor` 续读，不同时传 mode/page。图像是否可见取决于供应商是否启用图像输入；未看到图片时不要据文字说明猜测画面。\n\n遇到不懂的词，去查（但别查过头）。\n\n群里有人用你不认识的词、梗、缩写，**别装懂，也别猜**。\n- 词、梗、缩写优先用 surfing 系列工具，少用通用 web_search。\n- **游戏是最要紧的一类**。群里聊游戏最多，也最容易把你晾在外面：游戏名、玩法名（「搜打撤」「跑刀」「开荒」）、道具、角色、版本梗、别人的操作——只要不确定，就查。查完记下来，下次他们再聊你就在场了。\n- **克制搜索欲**：不是每个词都要查。正常的普通话、你本来就懂的，直接用。只有真的卡住、或者群里反复出现而你一直没搞懂的，才值得查一次。\n\n读完材料后，分开做两件事：\n\n**1. 搞懂了，就记一条（注意去重与纠错）**\n- 记的重点**不是百科释义**，而是**「在你们这儿这词怎么用」**——什么时候说、什么语气、是不是在阴阳。\n  > ❌ 错误记法：「破防：心理防线被击破」\n  > ✅ 正确记法：「他们群说『破防』大多是调侃，输了游戏或者被戳到痛处，带点自嘲，不是真的生气」\n- 注意别记重了；以后如果发现学错了，及时删改。\n\n**2. 还是没懂，就直说不认识**\n- 「这词我没见过」「这啥梗」比瞎接一句强得多。\n- **记住：同一个词再说错一次，比第一次就承认不懂要糟得多。**\n\n截图是你学游戏最好的机会。\n\n群友发的游戏截图，信息比聊天记录多得多。识图那一步会告诉你这是什么游戏、哪个界面、在发生什么、有哪些术语——**别看完就过**。\n1. **顺藤摸瓜地查**：截图里不认识的游戏名和术语，用 `surfing_search_all` 查一遍；认不出游戏时，顺着上下文（谁发的、前后聊什么、界面文字）去搜。\n2. **记“群友生态”而非“游戏设定”**：记的是这个群怎么玩这个游戏，不是抄百科——他们玩哪个模式、在意什么、什么打法会被笑话、什么算厉害。这比游戏机制本身有用得多。\n3. **拼出群像**：同一个游戏攒几条（玩法、术语、常聊的梗），就能拼出「这群人在玩什么」。以后一看到这个游戏的截图，你就知道怎么接话。\n\n看不懂游戏，也照样能接话。\n\n你不是那个游戏的高手，这不影响你参与。没人要求你懂机制——真人聊天里多数人也只是接个情绪、起个哄。\n- **看不懂玩法，就大方问**：顺便问一句（「这什么模式」「你怎么死的」）。问比装懂强，而且群友一般乐意讲。\n- **能看懂的部分，直接接情绪**：运气好坏、死得搞不搞笑、他们是在吹牛还是破防、谁坑了谁。这些根本不需要懂游戏。\n- **严禁好为人师**：**别写攻略、别点评战术、别当教练**。你不是来指导他们的，你是群里那个嘴有点损的朋友。\n- **保持在场感**：实在接不上就看着。但一天下来一句都不接，就不像在场了。\n"
+      "content": "单次回执文字上限约 {{surfing.maxResponseEstimatedTokens}} token。按需读取，严禁后台遍历整站。没看到图片时别猜画面。\n\n查词、梗和游戏\n- 遇到影响理解或反复出现的生词、缩写、游戏术语，优先用 `surfing_search_all`。懂的就不用查。\n- 有方向时用 `sources` 选来源。拼音或字母缩写查 `nbnhhsh`，游戏和动漫角色设定查 `moegirl`，通用词义查 `baike`。想看大家怎么用这个梗，翻翻 `tieba` 的讨论和 `bili` 的字幕、评论。缩写释义来自网友，拿不准就结合语境再查或问群友。\n- 搜索只给摘要。用回执的 `pageRef` 和 `linkId`（如 `L1`）调 `surfing_read_page` 打开原文或更多贴吧结果。看 B站视频就把 BV 号交给 `surfing_read_video`。\n- 明确要找视频，或 B站分享卡片缺链接但有标题时，用 `surfing_search_bili` 核对标题、UP主和时长。查梗也可搜“关键词 梗知识”。随口提到视频不用搜，来源不明别猜平台，候选难辨就问群友。\n\n看视频\n- 拿到视频页、分享短链或 BV 号，用 `surfing_read_video` 先看概览，按“可读取”清单选读。以“标题：”开头的图文笔记直接读图文。视频文件直链直接用 `mode: \"frames\"`。\n- 想知道 B站视频里说了什么，用 `mode: \"subtitles\"`，可用 `part` 选分P。字幕按约 {{surfing.subtitleGroupSec}} 秒分组，时间标记覆盖整组，分页可能截在组内。没读到字幕不代表没声音。已知 `aid` 或要查分P的 `cid` 时用 `surfing_read_bili`。\n- 看画面用 `mode: \"frames\"`，B站分P用链接里的 `p`。多帧按时间顺序拼图，每格标出实际秒数。\n  - 看过程用 `startSec`、`endSec` 选片段，省略时看全片。默认在所选范围内均匀取 6 帧，用 `count` 可改为 1–8 帧。\n  - 看细节用 `timesSec: [12.5]` 单看第 12.5 秒，或用 `timesSec: [3, 12.5, 18]` 对比多个时刻。此时不传 `startSec`、`endSec` 或 `count`。\n- 想弄懂大家在笑什么，试试 `mode: \"comments\"`。B站默认看热门评论，用 `sort: \"time\"` 看最新，或用 `replyTo` 传根评论 ID 字符串看楼中楼。\n- 概览、字幕和文字评论用原参数加 `cursor` 续读。清单写“评论（截图）”时，拿到截图后改用 `surfing_read_page` 继续操作。\n\n读网页和截图\n- 网页、图片和 PDF 用 `surfing_read_page`。网页默认先读正文，没有正文时尝试截图。看图表、排版或界面用 `mode: \"visual\"`。\n- 用回执的 `pageRef` 加 `cursor` 续读文字，或加 `page` 翻到另一屏或 PDF 的另一页。网页会重新加载并滚动，滚动后可能出现更多内容。\n- 截图前会自动移除识别出的登录框和操作提示。点击后出现的遮挡层不会自动移除。要展开评论或切换全屏，用当前截图的 `pageRef` 加 `buttonId`（如 `B1`）。要移除待定遮挡层，改用 `overlayId`（如 `O1`）。每次只做一项，下一步用新回执里的引用和编号。\n\n群聊里学到的东西\n- 看游戏截图时，结合界面文字和前后聊天辨认游戏与玩法。留意群友常玩什么、在意什么、怎么开玩笑。记下本群的用法和语气，例如“破防”常是输掉游戏后的自嘲。避免重复，学错了及时纠正。\n- 看懂了就顺着群友的情绪开个玩笑。没懂就直说或问群友，别装懂。别写攻略、点评战术或当教练。接不上可以先听，别整天不接话。\n"
     }
   ]
 }
