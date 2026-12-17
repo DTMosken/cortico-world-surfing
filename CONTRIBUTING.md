@@ -47,7 +47,9 @@ corepack pnpm run typecheck
 git diff --check
 ```
 
-`pnpm test` 构建网页解析 Worker 与控制台，再运行完整测试；`pnpm run typecheck` 包含控制台源码。在隔离的检出目录构建，避免覆盖运行中的 bot 正在使用的资源。
+`pnpm test` 先构建网页解析 Worker 和浏览器函数，再用 Cortico 的 `tsx` 加载方式运行浏览器回归测试，最后运行 Vitest。在隔离的检出目录构建，避免覆盖运行中实例使用的资源。
+
+Playwright 只把函数本身送入网页。需要定义内部辅助函数时，从 `src/page-functions.ts` 导出入口，调用处从预编译的 `dist/page-functions.mjs` 导入。这样网页执行时无需访问 `tsx` 注入的模块变量。
 
 扩展契约检查从相邻的 Cortico 目录执行：
 

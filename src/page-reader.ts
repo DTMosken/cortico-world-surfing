@@ -9,7 +9,7 @@ import { renderPdf } from './pdf-reader.ts';
 import { SURFING_DEFAULTS } from './config.ts';
 import { createBrowserProxy } from './browser-proxy.ts';
 import { attachBrowserNetwork } from './browser-network.ts';
-import { matchVideo, videoPage, type OpenVideo, type ResolvedVideo, type VideoOverview } from './video.ts';
+import { isVideoFile, matchVideo, videoPage, type OpenVideo, type ResolvedVideo, type VideoOverview } from './video.ts';
 import { overviewMaterial } from './video-read.ts';
 
 import { captureScreen, type VisualStep, type VisualButton } from './visual-page.ts';
@@ -199,6 +199,8 @@ function site(url: URL): string {
 
 /** Site behaviour for one browser read. Text reads use only `ignore`. */
 export interface PageHooks<T = unknown> {
+  /** Allow media GETs during collect only. */
+  media?: true;
   /** Requests aborted before they are sent. */
   ignore?(url: URL): boolean;
   /** Returns the answer for a request the read handles itself. Only main-frame requests are answered; other frames' are aborted. */
@@ -214,7 +216,7 @@ export class Renderer {
 
   constructor(private readonly launchBrowser: typeof chromium.launch = options=>chromium.launch(options)) {}
 
-  private launch() {
+  private launch(media = false) {
     const proxy = createServer(socket => socket.destroy());
     const browser = (async () => {
       await new Promise<void>((resolve, reject) => { proxy.once('error', reject); proxy.listen(0, '127.0.0.1', resolve); });
@@ -224,7 +226,8 @@ export class Renderer {
           proxy: { server: `http://127.0.0.1:${port}`, bypass: '<-loopback>' },
           args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--disable-background-networking', '--disable-component-update',
             '--disable-sync', '--disable-extensions', '--disable-default-apps', '--disable-features=DnsOverHttps,WebTransport',
-            '--force-webrtc-ip-handling-policy=disable_non_proxied_udp'],
+            '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
+            ...(media ? ['--disable-gpu', '--disable-accelerated-video-decode', '--disable-gpu-compositing'] : [])],
         });
       } catch {
         throw new ReadError('browser_unavailable', '动态网页读取需要 Chromium Headless Shell；在网上冲浪配置页安装，或在扩展目录执行 pnpm install:browser 后重试。');
@@ -240,11 +243,11 @@ export class Renderer {
     return { browser, close };
   }
 
-  private async withContext<T>(operation: ReadOperation, run: (context: BrowserContext, browser: Browser) => Promise<T>, proxy?: string): Promise<T> {
+  private async withContext<T>(operation: ReadOperation, run: (context: BrowserContext, browser: Browser) => Promise<T>, proxy?: string, media?: boolean): Promise<T> {
     let context: BrowserContext | undefined;
     let browser: Browser | undefined;
     if (operation.signal.aborted) throw asReadError(operation.signal.reason);
-    const session = this.launch();
+    const session = this.launch(media);
     const abort = () => { void context?.close().catch(() => {}); };
     try {
       browser = await waitWithSignal(session.browser, operation.signal);
@@ -304,6 +307,7 @@ export class Renderer {
     const target = validatePublicUrl(document.url);
     if (!target.hash) target.hash = original.hash;
     const hooks = hooksFor(target);
+    const media = mode === 'collect' && hooks?.media === true;
     const proxy = await createBrowserProxy(operation);
     try { return await this.withContext(operation, async (context, browser) => {
     let navigationError: ReadError | undefined;
@@ -316,7 +320,7 @@ export class Renderer {
       operation.signal.throwIfAborted();
       await attachBrowserNetwork(browser, operation, error => {
         navigationError = error; void context.close().catch(() => {});
-      }, checkSite);
+      }, checkSite, media);
       await context.addInitScript(`
         for (const key of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'WebTransport']) {
           Object.defineProperty(globalThis, key, { value: undefined, configurable: false, writable: false });
@@ -344,7 +348,8 @@ export class Renderer {
           }
           return;
         }
-        if (request.method() !== 'GET' || !['document', 'script', 'stylesheet', 'xhr', 'fetch', ...(mode === 'capture' ? ['image', 'font'] : [])].includes(request.resourceType())) {
+        if (request.method() !== 'GET' || !['document', 'script', 'stylesheet', 'xhr', 'fetch',
+          ...(mode === 'capture' ? ['image', 'font'] : []), ...(media ? ['media'] : [])].includes(request.resourceType())) {
           await route.abort().catch(() => {}); return;
         }
         const documentRequest = request.resourceType() === 'document';
@@ -360,6 +365,11 @@ export class Renderer {
             // The entry GET is free. Reloads and other navigations share two more GETs.
             if (!request.redirectedFrom() && documentRequests++ > 2)
               throw new ReadError('access_denied', '页面重载和跳转合计超过 2 次。');
+            if (media && documentRequests === 1 && isVideoFile(document.headers)) {
+              await route.fulfill({ contentType: 'text/html',
+                body: '<!doctype html><video></video><script>document.querySelector("video").src = location.href</script>' });
+              return;
+            }
           } else validatePublicUrl(request.url());
           await route.fallback();
         } catch (error) {
@@ -382,7 +392,7 @@ export class Renderer {
       if (operation.signal.aborted) throw asReadError(operation.signal.reason);
       throw navigationError ?? asReadError(error);
     }
-    }, proxy.server); }
+    }, proxy.server, media); }
     finally { await proxy.close(); }
   }
 

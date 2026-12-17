@@ -1,6 +1,6 @@
 import { biliVideo } from './bili-video.ts';
 import type { SurfingConfigSection } from './config.ts';
-import { validatePublicUrl, type PublicResponse, type ReadOperation } from './network.ts';
+import { validatePublicUrl, type GetOptions, type PublicResponse, type ReadOperation } from './network.ts';
 import type { CollectHooks, PageHooks } from './page-reader.ts';
 import type { Material } from './snapshots.ts';
 import { douyinVideo, tiktokVideo } from './short-video-comments.ts';
@@ -15,6 +15,7 @@ export interface VideoMatch {
 export interface VideoTarget extends VideoMatch { source: VideoSource }
 export interface VideoSource {
   readonly site: string;
+  readonly frames?: false;
   match(url: URL): VideoMatch | undefined;
   /** Matches a bare ID that is not a URL. */
   matchId?(text: string): VideoMatch | undefined;
@@ -47,9 +48,10 @@ const textModeTable = {
   } },
 } satisfies Record<string, VideoTextModeInfo>;
 export type VideoTextMode = keyof typeof textModeTable;
-/** Modes of `surfing_read_video` besides `overview`, in the order its schema, description and overview list them. */
+/** Text modes in the order the schema, description and overview list them. */
 export const videoTextModes: Readonly<Record<VideoTextMode, VideoTextModeInfo>> = textModeTable;
-/** Options of `surfing_read_video` besides the video, mode and cursor. `part` counts from 1. */
+export type FrameOptions = { timesSec: number[] } | { startSec: number; endSec?: number; count: number };
+/** Text reader options. `part` counts from 1. */
 export interface VideoReadOptions { part?: number; sort?: 'hot' | 'time'; replyTo?: string }
 export interface VideoReadContext {
   operation: ReadOperation; config: SurfingConfigSection;
@@ -137,22 +139,26 @@ export function videoSource(input: string): VideoSource | undefined {
   return matchVideo(input)?.source ?? shortLink(input)?.source;
 }
 
+export function isVideoFile(headers: Record<string, string>): boolean {
+  return /^video\//i.test(headers['content-type']);
+}
+
 /**
  * A registered link or ID resolves without requests. A short link is followed within its source's hosts, and another
  * link to any public host; the source is then matched by the final URL.
  */
-export async function resolveVideo(input: string, operation: ReadOperation): Promise<ResolvedVideo> {
+export async function resolveVideo(input: string, operation: ReadOperation, options?: Pick<GetOptions, 'skipBody'>): Promise<ResolvedVideo> {
   const found = matchVideo(input);
   if (found) return { target: found };
   const link = shortLink(input);
   if (!link) {
     if (!URL.canParse(input)) return {};
-    const response = await operation.get(validatePublicUrl(input).href);
+    const response = await operation.get(validatePublicUrl(input).href, options);
     return { target: matchVideo(response.url), response };
   }
   const { url, source } = link;
   const { hosts, targets } = source.shortLinks!;
-  const response = await operation.get(url.href, { allowHost: host => hosts.includes(host) || targets.includes(host) });
+  const response = await operation.get(url.href, { ...options, allowHost: host => hosts.includes(host) || targets.includes(host) });
   const landed = validatePublicUrl(response.url);
   const video = publicLink(landed);
   if (!landed.hash) landed.hash = url.hash;

@@ -73,9 +73,21 @@ export const SURFING_TOOL_DECLS: ToolSpec[] = [
   },
   {
     name: 'surfing_read_video', tags: ['read'], description: videoToolDescription,
-    parameters: { type: 'object', additionalProperties: false, required: ['video'], not: { required: ['sort', 'replyTo'] }, properties: {
+    parameters: { type: 'object', additionalProperties: false, required: ['video'], not: { required: ['sort', 'replyTo'] },
+      if: { required: ['mode'], properties: { mode: { const: 'frames' } } },
+      then: { not: { anyOf: [
+        ...['part', 'sort', 'replyTo', 'cursor'].map(key => ({ required: [key] })),
+        ...['startSec', 'endSec', 'count'].map(key => ({ required: ['timesSec', key] })),
+      ] } },
+      else: { not: { anyOf: ['startSec', 'endSec', 'count', 'timesSec'].map(key => ({ required: [key] })) } },
+      properties: {
       video: { type: 'string', maxLength: 8192, description: `视频链接或分享短链；${idSites.join('、')}也可给视频 ID。` },
       mode: videoModeParameter,
+      startSec: { type: 'number', minimum: 0, description: '仅 frames，取样起点（秒），默认 0。' },
+      endSec: { type: 'number', exclusiveMinimum: 0, description: '仅 frames，取样终点（秒），须大于起点，默认到片尾。' },
+      count: { type: 'integer', minimum: 1, maximum: 8, description: '仅 frames，等分取样范围，取各段中点，默认 6 帧。' },
+      timesSec: { type: 'array', minItems: 1, maxItems: 8, uniqueItems: true, items: { type: 'number', minimum: 0 },
+        description: '仅 frames，按严格递增的秒数指定时间点，可带小数。与 startSec、endSec、count 互斥。' },
       part: { type: 'integer', minimum: 1, description: `仅${textSites('subtitles', 'part').join('、')}的 subtitles：从 1 开始的分P序号；省略时按链接的 p 或第1P。` },
       sort: { type: 'string', enum: ['hot', 'time'], description: `仅${textSites('comments', 'sort').join('、')}的 comments：hot 为热门（默认），time 为最新；读回复时不指定。` },
       replyTo: { type: 'string', pattern: '^[1-9][0-9]{0,19}$', description: `仅${textSites('comments', 'replyTo').join('、')}的 comments：读取该根评论的回复，填评论回执中的 ID 字符串。` },
