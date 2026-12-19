@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import { BiliClient, biliKey, parseSubtitleTracks, resolveSubtitleUrl } from '../src/bili.ts';
 import { SURFING_DEFAULTS } from '../src/config.ts';
+import { DownloadLimitError, type GetOptions } from '../src/network.ts';
 import { PlatformFixture } from './platform-fixture.ts';
 
 test('未登录 nav 仍能取得原生字幕并保留后文、分P与来源', async () => {
@@ -205,4 +206,78 @@ test('搜索跳过课堂等非视频条目，仍保留续页', async () => {
 test('视频条目缺少 BV号时仍报告协议错误', async () => {
   await expect(new BiliClient().search('竞赛', 1, new MixedSearch([{ type: 'video', bvid: '', aid: 1, title: 't', author: 'a', duration: '1:00' }])))
     .rejects.toMatchObject({ kind: 'protocol_error' });
+});
+
+class RestrictedSearch extends PlatformFixture {
+  constructor(readonly html: string, readonly status = 200) {
+    super();
+    this.searchJson = { code: 0, data: { v_voucher: 'verification' } };
+  }
+  override async get(url: string, options?: GetOptions) {
+    const target = new URL(url);
+    if (target.hostname !== 'search.bilibili.com') return super.get(url, options);
+    if (!options?.allowHost?.(target.hostname) || options.allowHost('other.example.org')) throw new Error('unexpected host policy');
+    if (target.searchParams.get('keyword') !== 'A&B + 比赛') throw new Error('unexpected query');
+    return { url, status: this.status, headers: {}, body: Buffer.from(this.html) };
+  }
+}
+
+function searchHtml(fields: string) {
+  return `<script>window.__pinia=(function(){return {searchResponse:{searchAllResponse:{${fields}}}}}())</script>`;
+}
+
+test('搜索接口和签名信息明确要求验证时均可取得公开页的空结果', async () => {
+  const html = searchHtml('page:1,numPages:0,numResults:0,result:[]');
+  class BlockedNav extends RestrictedSearch {
+    override async get(url: string, options?: GetOptions) {
+      if (new URL(url).pathname.endsWith('/nav')) return { url, status: 412, headers: {}, body: Buffer.alloc(0) };
+      return super.get(url, options);
+    }
+  }
+  for (const fixture of [new RestrictedSearch(html), new BlockedNav(html)]) {
+    const result = await new BiliClient().search('A&B + 比赛', 1, fixture);
+    expect(result.units).toEqual([]);
+    expect(result.nextBatch).toBeUndefined();
+  }
+});
+
+test.each([
+  [new RestrictedSearch('', 403), 'access_denied', 'HTTP 403'],
+  [new RestrictedSearch('<html>验证</html>'), 'content_unavailable', '未提供搜索数据'],
+  [new RestrictedSearch('<script>window.__pinia=(</script>'), 'protocol_error', '无法解析'],
+  [new RestrictedSearch(searchHtml('page:2,numPages:3,result:[{result_type:"video",data:[]}]')), 'protocol_error', '页码'],
+  [new RestrictedSearch(searchHtml('page:1,numPages:2,result:[{result_type:"unknown"}]')), 'protocol_error', '无法解析'],
+] as const)('搜索接口要求验证且网页失败时保留具体原因 %#', async (fixture, kind, reason) => {
+  await expect(new BiliClient().search('A&B + 比赛', 1, fixture)).rejects.toMatchObject({
+    kind, message: expect.stringMatching(new RegExp('搜索接口要求验证.*' + reason)),
+  });
+});
+
+test('公开页的视频字段只接受静态数据，不执行表达式', async () => {
+  const html = searchHtml(`page:1,numPages:1,result:[{result_type:'video',data:[
+    {type:'video',bvid:'BV1aa411a7aa',aid:100,title:('比'+'赛'),author:'作者',duration:'1:20'}
+  ]}]`);
+  await expect(new BiliClient().search('A&B + 比赛', 1, new RestrictedSearch(html)))
+    .rejects.toMatchObject({ kind: 'protocol_error' });
+});
+
+test('公开搜索页下载超限时保留下载限制状态', async () => {
+  class Limited extends RestrictedSearch {
+    override async get(url: string, options?: GetOptions) {
+      if (new URL(url).hostname === 'search.bilibili.com') throw new DownloadLimitError(true);
+      return super.get(url, options);
+    }
+  }
+  await expect(new BiliClient().search('A&B + 比赛', 1, new Limited(''))).rejects.toMatchObject({ kind: 'source_limit' });
+});
+
+test.each([
+  [{ code: -400 }, 'access_denied'],
+  [{ code: 0, data: {} }, 'protocol_error'],
+] as const)('普通搜索错误不改用公开页，也不提示核对视频编号 %j', async (response, kind) => {
+  const fixture = new RestrictedSearch(searchHtml('page:1,numPages:0,numResults:0,result:[]'));
+  fixture.searchJson = response;
+  await expect(new BiliClient().search('A&B + 比赛', 1, fixture)).rejects.toMatchObject({
+    kind, message: expect.not.stringMatching(/验证|视频编号/),
+  });
 });

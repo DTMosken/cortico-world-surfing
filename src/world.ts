@@ -211,8 +211,8 @@ export class SurfingWorld implements World {
       } else {
         const query = searchQuery(args.query);
         key = 'search:' + query;
-        if (cursor) cursor = await this.batchCursor(cursor,key,config,operation,
-          (page, op) => biliClient.search(query,page,op));
+        if (cursor) cursor = await this.batchCursor(cursor, key, config, operation,
+          (page, op, source) => biliClient.search(query, page, op, source));
         else material = await biliClient.search(query, 1, operation);
       }
       // A source that timed out already has its status line, so only the caller's cancel drops a surfing_search_all receipt.

@@ -1,4 +1,4 @@
-<!-- Owner: package.json, src/definition.ts, src/world.ts, src/ENV_PROMPT.md, src/network.ts, src/bili.ts, src/video-read.ts, src/video-frames.ts, src/frame-capture.ts, src/visual-page.ts, src/visual-overlay.ts, src/sites.ts, src/microlink.ts, src/browser-install.ts, src/browser-proxy.ts, src/browser-network.ts, src/page-reader.ts, src/pdf-reader.ts, src/snapshots.ts, src/webui/client.ts, scripts/install-browser.mjs -->
+<!-- Owner: package.json, src/definition.ts, src/world.ts, src/ENV_PROMPT.md, src/network.ts, src/bili.ts, src/bili-search-page.ts, src/video-read.ts, src/video-frames.ts, src/frame-capture.ts, src/visual-page.ts, src/visual-overlay.ts, src/sites.ts, src/microlink.ts, src/browser-install.ts, src/browser-proxy.ts, src/browser-network.ts, src/page-reader.ts, src/pdf-reader.ts, src/snapshots.ts, src/webui/client.ts, scripts/install-browser.mjs -->
 # 网上冲浪
 
 把网页链接、视频分享卡片或 B站 BV 号发给 Cortico，就可以让它读文章、看视频画面、查字幕和评论。也可以直接给关键词，搜索 B站、贴吧和百科。
@@ -215,6 +215,10 @@ BV: BVxxxxxxxxxx；热门评论；含楼中楼预览
 每批评论在调用时取得，平台排序与可见范围可能变化。回执中的楼中楼预览只覆盖平台返回的片段；评论区关闭、评论删除或平台拒绝匿名访问时返回具体原因。
 
 ## 站点搜索
+
+`surfing_search_bili({ query: "破防" })` 返回视频标题、BV号、UP主和时长。沿用原搜索词和回执中的 `cursor` 继续搜索。
+
+`surfing_search_bili` 和 `surfing_search_all` 查询 B站时，若首次请求遇到验证，会自动尝试读取公开搜索页，无需登录或安装浏览器。两种来源的排序和每页条数可能不同，续读沿用首次成功的来源。如果接口在翻页时才要求验证，去掉 `cursor` 重新搜索。
 
 `surfing_search_all` 只接受 `query` 和可选的 `sources`，来源为 `bili`、`tieba`、`moegirl`、`baike`、`nbnhhsh`。各来源并行查询一次，全部免费、免 API Key、无需登录。来源的能力有重叠：想看一个词实际怎么用，贴吧的讨论和 B站视频的字幕、评论都可以作为材料。以下示例中的标题、BV号和引用均为示意。
 
@@ -450,6 +454,7 @@ surfing_read_page({ url: "https://example.org/image.png" })
 - 网页需通过公开域名访问；不支持账号登录、本机地址或IP地址。正文需要登录或验证码时，可能只能取得页面提示。
 - 重试后仍未取得字幕时会说明本次读取失败，无法据此判断视频没有字幕或声音。
 - 抖音评论要在浏览器中打开视频页。概览在页面静态内容不含视频信息时也要开浏览器，实测的视频就是这种情况：概览约 18 秒、29 MiB，只取到标题；评论每次约 40 秒、30 MiB。
+- B站视频信息返回 `-400` 时，先核对 BV号的大小写或 av 号，再确认原视频页能否正常打开。仅凭该代码无法判断视频是否已下架。
 - B站匿名读取 AI 字幕时，接口有时不返回字幕，重试后报“本次未取得 Pn 字幕（已尝试3次）。”（默认重试设置下为 3 次），稍后再读通常能取到。
 - TikTok 概览直接读取视频页内嵌的数据；网站改变页面结构后会改为渲染页面读取，耗时增加。
 - 不读取音频或 Office 文件。网页截图、PDF 页面和视频画面由当前模型看图理解，不另调 OCR 服务。

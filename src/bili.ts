@@ -2,12 +2,14 @@ import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { JSDOM } from 'jsdom';
 import { SURFING_DEFAULTS, type SurfingConfigSection } from './config.ts';
-import { ReadError, validatePublicUrl, type ReadOperation } from './network.ts';
+import { ReadError, validatePublicUrl, type PublicResponse, type ReadOperation } from './network.ts';
+import { BILI_SEARCH_PAGE, readSearchPage } from './bili-search-page.ts';
 import type { Material, Unit } from './snapshots.ts';
 import type { VideoMatch, VideoOverview } from './video.ts';
 
 const MIXIN_ORDER = [46,47,18,2,53,8,23,32,15,50,10,31,58,3,45,35,27,43,5,49,33,9,42,19,29,28,14,39,12,38,41,13,37,48,7,16,24,55,40,61,26,17,0,1,60,51,30,4,22,25,54,21,56,59,6,63,57,62,11,36,20,34,44,52];
 const API = 'https://api.bilibili.com';
+const SEARCH_PATH = '/x/web-interface/wbi/search/type';
 const videoHosts = new Set(['bilibili.com', 'www.bilibili.com', 'm.bilibili.com']);
 const bvidPattern = 'BV[0-9A-Za-z]{10}';
 const bvidFormat = new RegExp(`^${bvidPattern}$`);
@@ -114,27 +116,46 @@ export function signWbi(params: Record<string, string | number>, images: WbiImag
   return query + '&w_rid=' + createHash('md5').update(query + mixin).digest('hex');
 }
 
+function request(operation: ReadOperation, url: string, allowHost: (host: string) => boolean = host => host === 'api.bilibili.com') {
+  return operation.get(url, { allowHost, headers: { referer: 'https://www.bilibili.com/' } });
+}
+
+function json(response: PublicResponse): Record<string, unknown> {
+  if (response.status === 404) throw new ReadError('not_found', '视频或字幕不存在。');
+  if (response.status !== 200) throw new ReadError('access_denied', `B站读取请求失败（HTTP ${response.status}）。`);
+  let result: Record<string, unknown>;
+  try { result = object(JSON.parse(response.body.toString('utf8'))); }
+  catch { throw new ReadError('protocol_error', '平台返回了无法解析的响应。'); }
+  if (result.code !== undefined && !Number.isInteger(result.code)) throw new ReadError('protocol_error', '平台响应代码格式发生变化。');
+  return result;
+}
+
+function checkCode(code: unknown) {
+  if (code === undefined || code === 0) return;
+  if (code === -404 || code === 62002) throw new ReadError('not_found', '视频不存在或不可公开访问。');
+  throw new ReadError('access_denied', `B站未允许本次读取（代码 ${code}）。`);
+}
+
+class VerificationRequired extends ReadError {
+  constructor() { super('access_denied', 'B站要求验证，暂时无法匿名读取。'); }
+}
+
+function verifiedJson(response: PublicResponse) {
+  if (response.status === 412 || response.headers['x-bili-gaia-vvoucher']) throw new VerificationRequired();
+  const result = json(response);
+  if (result.code === -352 || result.code === -412) throw new VerificationRequired();
+  const data = result.data;
+  if (data && typeof data === 'object' && 'v_voucher' in data && typeof data.v_voucher === 'string' && data.v_voucher)
+    throw new VerificationRequired();
+  return result;
+}
+
 export class BiliClient {
   private wbi?: { images: WbiImages; expiresAtMs: number };
 
-  private async json(operation: ReadOperation, url: string, allowHost: (host: string) => boolean, checkCode = true): Promise<Record<string, unknown>> {
-    const response = await operation.get(url, { allowHost, headers: { referer: 'https://www.bilibili.com/' } });
-    if (response.status === 404) throw new ReadError('not_found', '视频或字幕不存在。');
-    if (response.status !== 200) throw new ReadError('access_denied', `B站读取请求失败（HTTP ${response.status}）。`);
-    let result: Record<string, unknown>;
-    try { result = object(JSON.parse(response.body.toString('utf8'))); }
-    catch { throw new ReadError('protocol_error', '平台返回了无法解析的响应。'); }
-    if (result.code !== undefined && !Number.isInteger(result.code)) throw new ReadError('protocol_error', '平台响应代码格式发生变化。');
-    if (checkCode && result.code !== undefined && result.code !== 0) {
-      if (result.code === -404 || result.code === 62002) throw new ReadError('not_found', '视频不存在或不可公开访问。');
-      throw new ReadError('access_denied', `B站未允许本次读取（代码 ${result.code}）。`);
-    }
-    return result;
-  }
-
   private async signed(operation: ReadOperation, path: string, params: Record<string, string | number>): Promise<string> {
     if (!this.wbi || this.wbi.expiresAtMs < Date.now()) {
-      const nav = await this.json(operation, API + '/x/web-interface/nav', host => host === 'api.bilibili.com', false);
+      const nav = verifiedJson(await request(operation, API + '/x/web-interface/nav'));
       const images = object(object(nav.data).wbi_img);
       this.wbi = { images: { img_url: text(images.img_url), sub_url: text(images.sub_url) }, expiresAtMs: Date.now() + 3600000 };
     }
@@ -165,7 +186,11 @@ export class BiliClient {
       requestedPage = match.page;
     }
     const params: Record<string, string | number> = bvid ? { bvid } : { aid: aid! };
-    const result = await this.json(operation, await this.signed(operation, '/x/web-interface/wbi/view', params), host => host === 'api.bilibili.com');
+    const url = await this.signed(operation, '/x/web-interface/wbi/view', params);
+    const result = json(await request(operation, url));
+    if (result.code === -400) throw new ReadError('content_unavailable',
+      `B站未返回视频信息（代码 -400）。请核对视频编号 ${bvid ?? 'av' + aid}，并确认原视频页能否正常打开。`);
+    checkCode(result.code);
     const metadata = object(result.data);
     const actualAid = id(metadata.aid, 'aid', 'protocol_error');
     const actualBvid = text(metadata.bvid);
@@ -214,8 +239,7 @@ export class BiliClient {
     else { params.set('next', String(position)); params.set('mode', String(mode)); }
     const url = input.root ? `${API}/x/v2/reply/reply?${params}`
       : await this.signed(operation, '/x/v2/reply/wbi/main', Object.fromEntries(params));
-    const result = await this.json(operation, url,
-      host => host === 'api.bilibili.com', false);
+    const result = json(await request(operation, url));
     if (result.code === 12002) throw new ReadError('content_unavailable', '该视频评论区已关闭。');
     if (result.code === 12006 || result.code === 12022) throw new ReadError('not_found', '指定评论不存在或已删除。');
     if (result.code !== 0) throw new ReadError('access_denied', `B站未允许本次评论读取（代码 ${result.code}）。`);
@@ -270,7 +294,8 @@ export class BiliClient {
       const tracks = await this.subtitleTracks(operation, actualBvid, actualAid, selected);
       track = tracks.find(item => item.language === 'zh-Hans') ?? tracks.find(item => item.language === 'ai-zh') ?? tracks[0];
       if (!track) continue;
-      const subtitle = await this.json(operation, resolveSubtitleUrl(track.url), host => host.endsWith('.hdslb.com'));
+      const subtitle = json(await request(operation, resolveSubtitleUrl(track.url), host => host.endsWith('.hdslb.com')));
+      checkCode(subtitle.code);
       if (!Array.isArray(subtitle.body)) throw new ReadError('protocol_error', '字幕正文格式发生变化。');
       segments = subtitle.body.map((value: unknown) => {
         const line = object(value);
@@ -319,12 +344,25 @@ export class BiliClient {
     return parseSubtitleTracks(response.body);
   }
 
-  async search(query: string, page: number, operation: ReadOperation): Promise<Material> {
+  private async searchApi(query: string, page: number, operation: ReadOperation) {
+    try {
+      const url = await this.signed(operation, SEARCH_PATH, { keyword: query, search_type: 'video', page, page_size: 20 });
+      const result = verifiedJson(await request(operation, url));
+      checkCode(result.code);
+      const data = object(result.data);
+      if (!Array.isArray(data.result)) throw new ReadError('protocol_error', '视频搜索响应格式发生变化。');
+      return { result: data.result, numPages: Number(data.numPages ?? data.num_pages ?? 1) };
+    } catch (error) {
+      if (!(error instanceof VerificationRequired)) throw error;
+      if (page !== 1) throw new ReadError('access_denied', 'B站搜索接口要求验证，无法继续翻页。请去掉 cursor 重新搜索。');
+    }
+  }
+
+  async search(query: string, page: number, operation: ReadOperation, previousSource?: string): Promise<Material> {
     if (typeof query !== 'string' || !query.trim() || [...query].length > 240) throw new ReadError('invalid_input', '搜索词需为1–240字符。');
-    const url = await this.signed(operation, '/x/web-interface/wbi/search/type', { keyword: query, search_type: 'video', page, page_size: 20 });
-    const result = await this.json(operation, url, host => host === 'api.bilibili.com');
-    const data = object(result.data);
-    if (!Array.isArray(data.result)) throw new ReadError('protocol_error', '视频搜索响应格式发生变化。');
+    // The API and public page have different page sizes. A cursor stays with its original source.
+    const api = previousSource === BILI_SEARCH_PAGE ? undefined : await this.searchApi(query, page, operation);
+    const data = api ?? await readSearchPage(query, page, operation);
     const dom = new JSDOM('<!doctype html><body></body>');
     const decodeTitle = (title: string) => { dom.window.document.body.innerHTML = title; return dom.window.document.body.textContent ?? ''; };
     try {
@@ -337,10 +375,9 @@ export class BiliClient {
         return [{ kind: 'result', value: { bvid, aid: id(video.aid, 'aid', 'protocol_error'), title: decodeTitle(text(video.title)),
           author: text(video.author), duration: text(video.duration) } }];
       });
-      const totalPages = Number(data.numPages ?? data.num_pages ?? 1);
-      return { kind: 'search', key: 'search:' + query, source: 'https://search.bilibili.com/all?keyword=' + encodeURIComponent(query),
+      return { kind: 'search', key: 'search:' + query, source: api ? API + SEARCH_PATH : BILI_SEARCH_PAGE,
         title: 'B站视频搜索', scope: { kind: 'video-search', query, page }, units,
-        nextBatch: data.result.length && Number.isSafeInteger(totalPages) && page < totalPages ? page + 1 : undefined };
+        nextBatch: data.result.length && Number.isSafeInteger(data.numPages) && page < data.numPages ? page + 1 : undefined };
     } finally { dom.window.close(); }
   }
 }
