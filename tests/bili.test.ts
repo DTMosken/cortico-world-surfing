@@ -258,7 +258,7 @@ test('公开页的视频字段只接受静态数据，不执行表达式', async
     {type:'video',bvid:'BV1aa411a7aa',aid:100,title:('比'+'赛'),author:'作者',duration:'1:20'}
   ]}]`);
   await expect(new BiliClient().search('A&B + 比赛', 1, new RestrictedSearch(html)))
-    .rejects.toMatchObject({ kind: 'protocol_error' });
+    .rejects.toMatchObject({ kind: 'protocol_error', message: expect.stringMatching(/搜索接口要求验证.*缺少文本字段/) });
 });
 
 test('公开搜索页下载超限时保留下载限制状态', async () => {

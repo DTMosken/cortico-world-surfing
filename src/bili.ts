@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { JSDOM } from 'jsdom';
 import { SURFING_DEFAULTS, type SurfingConfigSection } from './config.ts';
-import { ReadError, validatePublicUrl, type PublicResponse, type ReadOperation } from './network.ts';
+import { ReadError, asReadError, validatePublicUrl, type PublicResponse, type ReadOperation } from './network.ts';
 import { BILI_SEARCH_PAGE, readSearchPage } from './bili-search-page.ts';
 import type { Material, Unit } from './snapshots.ts';
 import type { VideoMatch, VideoOverview } from './video.ts';
@@ -362,10 +362,10 @@ export class BiliClient {
     if (typeof query !== 'string' || !query.trim() || [...query].length > 240) throw new ReadError('invalid_input', '搜索词需为1–240字符。');
     // The API and public page have different page sizes. A cursor stays with its original source.
     const api = previousSource === BILI_SEARCH_PAGE ? undefined : await this.searchApi(query, page, operation);
-    const data = api ?? await readSearchPage(query, page, operation);
     const dom = new JSDOM('<!doctype html><body></body>');
     const decodeTitle = (title: string) => { dom.window.document.body.innerHTML = title; return dom.window.document.body.textContent ?? ''; };
     try {
+      const data = api ?? await readSearchPage(query, page, operation);
       // Results may include other entry types, such as paid courses (`ketang`) without a BV号.
       const units: Unit[] = data.result.flatMap((entry: unknown) => {
         const video = object(entry);
@@ -378,6 +378,10 @@ export class BiliClient {
       return { kind: 'search', key: 'search:' + query, source: api ? API + SEARCH_PATH : BILI_SEARCH_PAGE,
         title: 'B站视频搜索', scope: { kind: 'video-search', query, page }, units,
         nextBatch: data.result.length && Number.isSafeInteger(data.numPages) && page < data.numPages ? page + 1 : undefined };
+    } catch (error) {
+      if (api || page !== 1 || operation.signal.aborted) throw error;
+      const failure = asReadError(error);
+      throw new ReadError(failure.kind, 'B站搜索接口要求验证。' + failure.message);
     } finally { dom.window.close(); }
   }
 }

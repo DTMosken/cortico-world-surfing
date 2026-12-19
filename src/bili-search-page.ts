@@ -1,6 +1,6 @@
 import { parse, type AnyNode, type Expression } from 'acorn';
 import { JSDOM } from 'jsdom';
-import { ReadError, asReadError, type ReadOperation } from './network.ts';
+import { ReadError, type ReadOperation } from './network.ts';
 
 export const BILI_SEARCH_PAGE = 'https://search.bilibili.com/video';
 
@@ -56,7 +56,7 @@ function searchState(script: string) {
   return { page, numPages, result };
 }
 
-async function loadPage(query: string, page: number, operation: ReadOperation) {
+export async function readSearchPage(query: string, page: number, operation: ReadOperation) {
   const params = new URLSearchParams({ keyword: query, page: String(page) });
   const response = await operation.get(`${BILI_SEARCH_PAGE}?${params}`, { allowHost: host => host === 'search.bilibili.com' });
   if (response.status !== 200)
@@ -68,13 +68,4 @@ async function loadPage(query: string, page: number, operation: ReadOperation) {
   const data = searchState(script);
   if (data.page !== page) throw new ReadError('protocol_error', 'B站公开搜索页返回的页码与请求不符，请重新搜索。');
   return data;
-}
-
-export async function readSearchPage(query: string, page: number, operation: ReadOperation) {
-  try { return await loadPage(query, page, operation); }
-  catch (error) {
-    if (page !== 1 || operation.signal.aborted) throw error;
-    const failure = asReadError(error);
-    throw new ReadError(failure.kind, 'B站搜索接口要求验证。' + failure.message);
-  }
 }
