@@ -21,6 +21,8 @@ export class PlatformFixture implements ReadOperation {
   emptyResponses = 0;
   manual = false;
   nativeJson?: unknown;
+  viewJson?: unknown;
+  searchJson?: unknown;
   searchPages: number[] = [];
   requests = 0;
   offline = false;
@@ -49,7 +51,7 @@ export class PlatformFixture implements ReadOperation {
     if (target.hostname === 'b23.tv') return {url:'https://www.bilibili.com/video/BV1aa411a7aa/?p=2',status:200,headers:{},body:Buffer.alloc(0)};
     if (target.pathname.endsWith('/nav')) body = { code: -101, data: { isLogin: false,
       wbi_img: { img_url: 'https://example.org/'+'a'.repeat(32)+'.png', sub_url: 'https://example.org/'+'b'.repeat(32)+'.png' } } };
-    else if (target.pathname.endsWith('/wbi/view')) body = { code: 0, data: { bvid: 'BV1aa411a7aa', aid: 100, title: '竞赛介绍',
+    else if (target.pathname.endsWith('/wbi/view')) body = this.viewJson ?? { code: 0, data: { bvid: 'BV1aa411a7aa', aid: 100, title: '竞赛介绍',
       desc: this.description, owner: { name: '作者' }, duration: 120, pages: [{ cid: 200, page: 1, part: '介绍', duration: 90 }, { cid: 201, page: 2, part: '附录', duration: 30 }] } };
     else if (['/x/v2/reply/main', '/x/v2/reply/wbi/main', '/x/v2/reply/reply'].includes(target.pathname)) {
       const root = target.searchParams.get('root');
@@ -85,7 +87,7 @@ export class PlatformFixture implements ReadOperation {
     ]}; }
     else if (target.pathname.endsWith('/search/type')) {
       const page = Number(target.searchParams.get('page')); this.searchPages.push(page);
-      body = {code:0,data:{numPages:2,result:[{bvid:'BV1aa411a7aa',aid:100,title:`第${page}页 <em>比赛</em> &amp; 说明`,author:'作者',duration:'1:30'}]}};
+      body = this.searchJson ?? {code:0,data:{numPages:2,result:[{bvid:'BV1aa411a7aa',aid:100,title:`第${page}页 <em>比赛</em> &amp; 说明`,author:'作者',duration:'1:30'}]}};
     } else throw new Error('unexpected fixture request');
     return {url,status:200,headers:{},body:Buffer.from(JSON.stringify(body))};
   }

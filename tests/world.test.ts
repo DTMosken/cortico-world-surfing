@@ -228,6 +228,71 @@ test('搜索仅在跨远端页时请求平台，重放边界游标返回相同�
   await world.stop();
 });
 
+test('同词搜索各自沿用首批来源，网页翻页不重试接口，重放游标复用快照', async () => {
+  class SearchFixture extends PlatformFixture {
+    pages: number[] = [];
+    override async get(url: string) {
+      const target = new URL(url);
+      if (target.hostname !== 'search.bilibili.com') return super.get(url);
+      const page = Number(target.searchParams.get('page'));
+      this.pages.push(page);
+      const html = `<script>window.__pinia=(function(a,b,c,d){return {searchResponse:{searchAllResponse:{
+        page:a,numPages:2,result:[{result_type:"bili_user",data:[{}]},{result_type:b,data:[
+          {type:"ketang",bvid:""},{type:b,aid:123,bvid:c,title:"网页第${page}页 <em>比赛</em> &amp; 说明",author:d,duration:"1:20"}
+        ]}]}}}}(${page},"video","BV1aa411a7aa","作者"))</script>`;
+      return { url, status: 200, headers: {}, body: Buffer.from(html) };
+    }
+  }
+  const fixture = new SearchFixture();
+  const world = new SurfingWorld(context(), new FixtureClient(fixture));
+  const query = '竞赛';
+  const call = async (name: string, args: Record<string, unknown> = {}) =>
+    result(await world.tools().find(tool => tool.name === name)!.handler({ query, ...args }, { role: 'test', log: {} as never }));
+  try {
+    fixture.searchJson = { code: 0, data: { v_voucher: 'verification' } };
+    const web = await call('surfing_search_bili');
+    expect(web.content).toContain('网页第1页 比赛 & 说明\nBV: BV1aa411a7aa；UP主：作者；时长：1:20');
+    expect(web.nextCursor).toBeDefined();
+    const all = await call('surfing_search_all', { sources: ['bili'] });
+    expect(all.content).toContain('网页第1页 比赛 & 说明｜作者｜1:20｜BV1aa411a7aa');
+    fixture.searchJson = undefined;
+    const api = await call('surfing_search_bili');
+    expect(api.content).toContain('第1页 比赛 & 说明');
+    const args = { cursor: web.nextCursor };
+    const second = await call('surfing_search_bili', args);
+    expect(second.content).toContain('网页第2页');
+    expect(second.nextCursor).toBeUndefined();
+    expect(await call('surfing_search_bili', args)).toEqual(second);
+    fixture.searchJson = { code: -352 };
+    const blocked = await call('surfing_search_bili', { cursor: api.nextCursor });
+    expect(blocked.failed).toBe(true);
+    expect(blocked.text).toContain('重新搜索');
+    expect(fixture.searchPages).toEqual([1, 1, 1, 2]);
+    expect(fixture.pages).toEqual([1, 1, 2]);
+  } finally { await world.stop(); }
+});
+
+test('视频信息返回 -400 时，概览、网页和简介都提示核对视频编号和原页', async () => {
+  const fixture = new PlatformFixture();
+  fixture.viewJson = { code: -400, message: '请求错误' };
+  const world = new SurfingWorld(context(), new FixtureClient(fixture));
+  const video = 'BV1aa411a7aa';
+  try {
+    for (const [name, args, id] of [
+      ['surfing_read_video', { video, mode: 'overview' }, video],
+      ['surfing_read_page', { url: 'https://www.bilibili.com/video/' + video, mode: 'text' }, video],
+      ['surfing_read_bili', { aid: 100, mode: 'info' }, 'av100'],
+    ] as const) {
+      const tool = world.tools().find(item => item.name === name)!;
+      const error = result(await tool.handler(args, { role: 'test', log: {} as never }));
+      expect(error.failed).toBe(true);
+      expect(error.text).toContain('-400');
+      expect(error.text).toContain(`核对视频编号 ${id}`);
+      expect(error.text).toContain('原视频页');
+    }
+  } finally { await world.stop(); }
+});
+
 test('长简介在预算内从缓存续读，无字幕也能完整恢复原文', async () => {
   const ctx = context(); ctx.cfg.reading.maxResponseEstimatedTokens = 1024;
   const fixture = new PlatformFixture(); fixture.description = '简介原文🌌\n'.repeat(1500); fixture.emptyResponses = Infinity;
