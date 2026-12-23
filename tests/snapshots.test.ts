@@ -47,6 +47,24 @@ test('B站评论整条移到下一页，最后一条刚好放得下时不预留�
   expect(two.hasMore).toBe(false);
 });
 
+test('楼中楼提示只跟随本页可展开的主评论，提示本身也受分页预算约束', () => {
+  const config = structuredClone(SURFING_DEFAULTS);
+  const first = '甲：' + '一'.repeat(1000) + '\n\n';
+  const second = '乙 2回复 #200：' + '二'.repeat(800);
+  const header = '视频评论：示例';
+  config.reading.maxResponseEstimatedTokens = estimateTokens(header + '\n\n' + first + second);
+  const source: Material = { ...material([{kind:'text', text:first}, {kind:'text', text:second, hasReplies:true}]),
+    kind:'bili-comments', header:[header] };
+  const cache = new SnapshotCache();
+  const one = cache.read(cache.put(source, config), source.key, config);
+  expect(one.text).not.toMatch(/replyTo|#200/);
+  const two = cache.read(one.nextCursor!, source.key, config);
+  expect(receipt(two.text).content).toBe(second);
+  expect(two.text).toContain('replyTo');
+  expect(two.hasMore).toBe(false);
+  expect(estimateTokens(two.text)).toBeLessThanOrEqual(config.reading.maxResponseEstimatedTokens);
+});
+
 test('空搜索结果说明未找到视频，不输出空字段或链接', () => {
   const config = structuredClone(SURFING_DEFAULTS);
   const source = { ...material([], 'search:词'), kind: 'search' as const, scope: { query: '词', page: 1 } };

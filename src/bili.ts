@@ -105,7 +105,7 @@ function renderComment(value: unknown, prefix: string, input: BiliCommentsInput)
   }
   if (likes) fields.push(`${likes}赞`);
   if (replies) fields.push(`${replies}回复 #${rpid}`);
-  return { id: String(rpid), text: fields.join(' ') + '：' + text(object(comment.content).message) + '\n\n' };
+  return { id: String(rpid), hasReplies: replies > 0, text: fields.join(' ') + '：' + text(object(comment.content).message) + '\n\n' };
 }
 
 function replies(value: unknown): unknown[] {
@@ -272,10 +272,10 @@ export class BiliClient {
     const units: Unit[] = [];
     const seen = new Set<string>();
     const append = (value: unknown, prefix: string) => {
-      const { id, text } = renderComment(value, prefix, input);
+      const { id, text, hasReplies } = renderComment(value, prefix, input);
       if (seen.has(id)) return;
       seen.add(id);
-      units.push({ kind: 'text', text });
+      units.push({ kind: 'text', text, hasReplies });
     };
     if (input.root && position === 1) append(data.root, '主评 ');
     if (!input.root && position === 0) {

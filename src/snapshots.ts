@@ -9,7 +9,7 @@ import type { VisualState } from './visual-page.ts';
 export type RecordValue = Record<string, string | number | boolean>;
 /** Link marker bounds use Unicode code points within the text unit. */
 export interface LinkSpan { id: string; from: number; to: number }
-export type Unit = { kind: 'text'; text: string; links?: LinkSpan[]; startSec?: number; endSec?: number; batchEnd?: boolean }
+export type Unit = { kind: 'text'; text: string; links?: LinkSpan[]; startSec?: number; endSec?: number; batchEnd?: boolean; hasReplies?: boolean }
   | { kind: 'part' | 'result'; value: RecordValue };
 export interface TiebaPost { forum: string; title: string; summary: string; url: string }
 /** Unseen posts of the fetched upstream page plus the position for the next one. */
@@ -171,11 +171,19 @@ export class SnapshotCache {
     if (material.kind === 'bili-comments' && !material.units.length && !material.sourceTruncated)
       content = '本次未取得可读取的评论。';
     let failure: string | undefined;
+    let showReplies = false;
     const current = { ...start };
     const hasMore = () => current.unit < material.units.length
       || (material.kind !== 'site-search' && material.nextBatch !== undefined && !material.sourceTruncated);
     const finish = () => {
-      const footer = [...notices, ...(!hasMore() && scope.kind === 'video-comments' && scope.incomplete ? ['读取状态：匿名页面未加载更多评论。'] : []), ...(hasMore() ? [...(material.kind === 'site-search' && !material.links ? [pageRef] : []), `续读 cursor: ${this.encode(current)}`] : [])];
+      const footer = [...notices];
+      if (showReplies) footer.push('可读取：\n- 楼中楼（文字）：surfing_read_video，mode: comments，replyTo 填主评论 # 后的数字字符串，不传 sort');
+      if (hasMore()) {
+        if (material.kind === 'site-search' && !material.links) footer.push(pageRef);
+        footer.push(`续读 cursor: ${this.encode(current)}`);
+      } else if (scope.kind === 'video-comments' && scope.incomplete) {
+        footer.push('读取状态：匿名页面未加载更多评论。');
+      }
       const title = failure ? '[tool failed] ' + failure : header.join('\n');
       return (title ? title + '\n\n' : '') + content + (footer.length ? '\n\n' + footer.join('\n') : '');
     };
@@ -204,6 +212,8 @@ export class SnapshotCache {
       const previousUnit = current.unit;
       // Completing the last comment may also remove the cursor from the receipt.
       if (comments) {
+        const previousHint = showReplies;
+        if (unit.hasReplies && !previousOffset) showReplies = true;
         content += chars.slice(previousOffset).join('');
         current.unit++;
         current.offset = 0;
@@ -214,7 +224,10 @@ export class SnapshotCache {
         content = previous;
         current.unit = previousUnit;
         current.offset = previousOffset;
-        if (previous) break;
+        if (previous) {
+          showReplies = previousHint;
+          break;
+        }
         // Only a comment too long for an empty page needs a character offset.
       }
       let low = 0, high = Math.min(chars.length - previousOffset, cap * 4);

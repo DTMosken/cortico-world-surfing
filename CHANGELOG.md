@@ -2,7 +2,7 @@
 
 ## 未发布
 
-- B站默认只列主评论。有回复时，把 `#` 后的数字作为字符串传给 `surfing_read_video` 的 `replyTo` 或 `surfing_read_bili` 的 `root` 即可看楼中楼。按最新排序时显示日期。
+- B站默认只列主评论，按最新排序时显示日期。当页有可展开的回复时，回执会提示如何读楼中楼。把 `#` 后的数字作为字符串传给 `surfing_read_video` 的 `replyTo` 或 `surfing_read_bili` 的 `root` 即可。
 - 抖音和 TikTok 跳过无文字评论，回执省去视频链接。
 - 文字评论按整条分页。只有单条评论超过一页容量时才分段续读。
 

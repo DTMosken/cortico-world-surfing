@@ -202,6 +202,8 @@ BV: BVxxxxxxxxxx；热门评论
 
 示例评论者 12赞 1回复 #20001：我现在说破防，更多是在自嘲。
 
+可读取：
+- 楼中楼（文字）：surfing_read_video，mode: comments，replyTo 填主评论 # 后的数字字符串，不传 sort
 续读 cursor: comments_demo_cursor
 ```
 
