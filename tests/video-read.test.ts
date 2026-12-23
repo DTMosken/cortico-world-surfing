@@ -161,7 +161,7 @@ test('评论按 sort 和 replyTo 读取，cursor 取得平台下一批', async (
   expect(first.text).toContain('最新评论');
   expect(first.text).not.toContain('楼中楼预览');
   expect(first.text.match(/可读取：\n- 楼中楼（文字）：surfing_read_video，mode: comments，replyTo/g)).toHaveLength(1);
-  expect(first.text).toMatch(/replyTo .*不传 sort\n续读 cursor: /);
+  expect(first.text).toMatch(/replyTo 填主评论 # 后的数字字符串\n续读 cursor: /);
   const replyTo = first.text.match(/置顶 .*?回复 #(\d+)：/)?.[1];
   expect(replyTo).toBe('9007199254740993');
   const next = await call('surfing_read_video', { video: bvid, mode: 'comments', sort: 'time', cursor: first.nextCursor });
@@ -175,7 +175,22 @@ test('评论按 sort 和 replyTo 读取，cursor 取得平台下一批', async (
     { position: 1, sort: 'thread', root: '9007199254740993' }]);
 });
 
-test('游标绑定目标、mode、part、sort 和 replyTo', async () => {
+test.each(['hot', 'time'])('楼中楼忽略 sort=%s，续读时可省略或更换排序', async sort => {
+  const { fixture, call } = setup();
+  const args = { video: bvid, mode: 'comments', replyTo: '9007199254740993' };
+  const first = await call('surfing_read_video', { ...args, sort });
+  expect(first.text).toContain('楼中楼第1页。');
+  expect(first.text).not.toMatch(/sort|热门评论|最新评论/);
+  const next = { ...args, cursor: first.nextCursor };
+  const second = await call('surfing_read_video', next);
+  expect(second.text).toContain('楼中楼第2页。');
+  fixture.offline = true;
+  expect(await call('surfing_read_video', { ...next, sort: sort === 'hot' ? 'time' : 'hot' })).toEqual(second);
+  expect((await call('surfing_read_video', { ...next, replyTo: '123' })).text).toContain('不匹配');
+  expect(fixture.commentRequests).toEqual([1, 2].map(position => ({ position, sort: 'thread', root: args.replyTo })));
+});
+
+test('游标绑定目标、mode、part、主评论排序和 replyTo', async () => {
   const fixture = new VideoFixture(); fixture.description = '简介原文。'.repeat(400);
   const { call } = setup(fixture, config => { config.reading.maxResponseEstimatedTokens = 1024; });
   const first = await call('surfing_read_video', { video: bvid });
@@ -201,7 +216,7 @@ test.each([
   [{ video: bvid, part: 2 }, 'overview 不接受 part。'],
   [{ video: bvid, mode: 'subtitles', sort: 'hot' }, 'B站的 subtitles 只接受 part，不接受 sort。'],
   [{ video: bvid, mode: 'comments', part: 1 }, 'B站的 comments 只接受 sort、replyTo，不接受 part。'],
-  [{ video: bvid, mode: 'comments', sort: 'hot', replyTo: '123' }, '读取楼中楼时不指定 sort。'],
+  [{ video: bvid, mode: 'comments', sort: 'unknown', replyTo: '123' }, 'sort 为 hot 或 time。'],
   [{ video: bvid, mode: 'info' }, 'mode 为 overview、subtitles、comments 或 frames。'],
   [{ video: 'https://www.youtube.com/watch?v=YE7VzlLtp-4', mode: 'frames' }, '此来源暂不支持看画面。'],
   [{ video: bvid, part: 0 }, 'part 是从 1 开始的分P序号。'],

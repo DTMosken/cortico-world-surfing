@@ -125,7 +125,7 @@ B站；作者：示例UP主；时长：2:35
 抖音、小红书等笔记被识别为图文时，概览首行用“标题：”，清单不列字幕和画面。要看图文排版，传笔记链接给 `surfing_read_page`，用 `mode: "visual"` 截图。
 
 - `mode: "subtitles"` 读 B站字幕，`part` 是从 1 开始的分P序号，省略时按链接中的 `p` 或第1P。
-- `mode: "comments"` 在 B站默认读热门主评论，传 `sort: "time"` 看最新评论。有回复的主评论带编号，如 `2回复 #20001`。传 `replyTo: "20001"` 读楼中楼，省略 `sort`。
+- `mode: "comments"` 在 B站默认读热门主评论，传 `sort: "time"` 看最新评论。有回复的主评论带编号，如 `2回复 #20001`。传 `replyTo: "20001"` 读楼中楼。
 - TikTok 和抖音只列出有文字的评论，按“昵称：正文”显示。抖音评论在本机 Headless Shell 中打开视频页读取，实测每次约 40 秒、下载约 30 MiB。
 - YouTube 和其他视频页的 `comments` 返回页面截图，回执注明“此来源以页面截图查看评论”。翻屏、点按钮和续读截图里的文字，用回执的 `pageRef` 调 `surfing_read_page`，例如 `surfing_read_page({ pageRef, page: 2 })`、`surfing_read_page({ pageRef, buttonId: "B1" })`。截图不接受 `part`、`sort`、`replyTo`。
 - 文字评论读取失败时，回执会说明原因。需要查看页面时可用 `surfing_read_page` 的 `visual` 模式截图。
@@ -203,12 +203,12 @@ BV: BVxxxxxxxxxx；热门评论
 示例评论者 12赞 1回复 #20001：我现在说破防，更多是在自嘲。
 
 可读取：
-- 楼中楼（文字）：surfing_read_video，mode: comments，replyTo 填主评论 # 后的数字字符串，不传 sort
+- 楼中楼（文字）：surfing_read_video，mode: comments，replyTo 填主评论 # 后的数字字符串
 续读 cursor: comments_demo_cursor
 ```
 
 - `sort: "time"` 按最新排序，并显示评论发布的日期（北京时间）。
-- 有回复时，`#` 后的数字是主评论 ID。用 `surfing_read_bili({ bvid, mode: "comments", root: "20001" })` 读楼中楼，此时忽略 `sort`。
+- 有回复时，`#` 后的数字是主评论 ID。用 `surfing_read_bili({ bvid, mode: "comments", root: "20001" })` 读楼中楼。
 - 返回 `cursor` 时，沿用原目标、`mode`、排序和 `root` 续读。先读完当前缓存内容，再按需请求平台后续批次；重放同一游标返回同一份已缓存材料。
 - `cid` 选择字幕分P，读简介或评论时忽略。`sort` 和 `root` 只用于评论。
 

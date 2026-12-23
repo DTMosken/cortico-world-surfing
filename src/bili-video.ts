@@ -13,10 +13,8 @@ export const biliVideo: VideoSource = {
   texts: {
     subtitles: { options: ['part'], read: (target, options, _position, { operation, config }) =>
       biliClient.read({ url: biliMatch(target.id, options.part).url }, operation, config.bili.subtitleGroupSec, config.bili) },
-    comments: { options: ['sort', 'replyTo'], read: (target, options, position, { operation }) => {
-      if (options.replyTo && options.sort) throw new ReadError('invalid_input', '读取楼中楼时不指定 sort。');
-      return readComments({ url: biliMatch(target.id).url, sort: options.sort, root: options.replyTo }, position, operation);
-    } },
+    comments: { options: ['sort', 'replyTo'], read: (target, options, position, { operation }) =>
+      readComments({ url: biliMatch(target.id).url, sort: options.sort, root: options.replyTo }, position, operation) },
   },
 };
 

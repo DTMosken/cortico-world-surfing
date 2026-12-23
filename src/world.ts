@@ -52,7 +52,7 @@ export const SURFING_TOOL_DECLS: ToolSpec[] = [
       ...videoTarget,
       mode: { type: 'string', enum: ['subtitles', 'info', 'comments'], description: 'subtitles 人工或 AI 字幕（默认），info 标题、简介、UP主和分P目录（含 cid），comments 主评论或指定评论的回复。' },
       cid: { type: 'integer', minimum: 1, description: '仅字幕选分P，默认用链接中的 p 或第1P。' },
-      sort: { type: 'string', enum: ['hot', 'time'], description: '仅 comments，hot 热门（默认），time 最新。传 root 时忽略。' },
+      sort: { type: 'string', enum: ['hot', 'time'], description: '主评论排序，hot 热门（默认），time 最新。' },
       root: { type: 'string', pattern: '^[1-9][0-9]{0,19}$', description: '仅 comments，填主评论 # 后的数字字符串读回复。' },
       cursor,
     } },
@@ -73,7 +73,7 @@ export const SURFING_TOOL_DECLS: ToolSpec[] = [
   },
   {
     name: 'surfing_read_video', tags: ['read'], description: videoToolDescription,
-    parameters: { type: 'object', additionalProperties: false, required: ['video'], not: { required: ['sort', 'replyTo'] },
+    parameters: { type: 'object', additionalProperties: false, required: ['video'],
       if: { required: ['mode'], properties: { mode: { const: 'frames' } } },
       then: { not: { anyOf: [
         ...['part', 'sort', 'replyTo', 'cursor'].map(key => ({ required: [key] })),
@@ -89,7 +89,7 @@ export const SURFING_TOOL_DECLS: ToolSpec[] = [
       timesSec: { type: 'array', minItems: 1, maxItems: 8, uniqueItems: true, items: { type: 'number', minimum: 0 },
         description: '仅 frames，严格递增的秒数。看单帧用 [12.5]，对比用 [3, 12.5, 18]。与 startSec、endSec、count 互斥。' },
       part: { type: 'integer', minimum: 1, description: `仅${textSites('subtitles', 'part').join('、')}字幕，分P从 1 开始，默认用链接中的 p 或第1P。` },
-      sort: { type: 'string', enum: ['hot', 'time'], description: `仅${textSites('comments', 'sort').join('、')}评论，hot 热门（默认），time 最新。与 replyTo 互斥。` },
+      sort: { type: 'string', enum: ['hot', 'time'], description: `${textSites('comments', 'sort').join('、')}主评论排序，hot 热门（默认），time 最新。` },
       replyTo: { type: 'string', pattern: '^[1-9][0-9]{0,19}$', description: `仅${textSites('comments', 'replyTo').join('、')}评论，填主评论 # 后的数字字符串读回复。` },
       cursor,
     } },

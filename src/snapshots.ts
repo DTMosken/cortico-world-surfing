@@ -177,7 +177,7 @@ export class SnapshotCache {
       || (material.kind !== 'site-search' && material.nextBatch !== undefined && !material.sourceTruncated);
     const finish = () => {
       const footer = [...notices];
-      if (showReplies) footer.push('可读取：\n- 楼中楼（文字）：surfing_read_video，mode: comments，replyTo 填主评论 # 后的数字字符串，不传 sort');
+      if (showReplies) footer.push('可读取：\n- 楼中楼（文字）：surfing_read_video，mode: comments，replyTo 填主评论 # 后的数字字符串');
       if (hasMore()) {
         if (material.kind === 'site-search' && !material.links) footer.push(pageRef);
         footer.push(`续读 cursor: ${this.encode(current)}`);
