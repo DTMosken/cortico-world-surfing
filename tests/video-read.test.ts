@@ -159,10 +159,14 @@ test('评论按 sort 和 replyTo 读取，cursor 取得平台下一批', async (
   const { fixture, call } = setup();
   const first = await call('surfing_read_video', { video: bvid, mode: 'comments', sort: 'time' });
   expect(first.text).toContain('最新评论');
+  expect(first.text).not.toContain('楼中楼预览');
+  const replyTo = first.text.match(/置顶 .*?回复 #(\d+)：/)?.[1];
+  expect(replyTo).toBe('9007199254740993');
   const next = await call('surfing_read_video', { video: bvid, mode: 'comments', sort: 'time', cursor: first.nextCursor });
   expect(next.text).toContain('后续评论。');
-  const thread = await call('surfing_read_video', { video: bvid, mode: 'comments', replyTo: '9007199254740993' });
-  expect(thread.text).toContain('根评论 rpid: 9007199254740993');
+  const thread = await call('surfing_read_video', { video: bvid, mode: 'comments', replyTo });
+  expect(thread.text).toContain('#9007199254740993 的回复');
+  expect(thread.text).toContain('楼中楼第1页。');
   expect(fixture.commentRequests).toEqual([{ position: 0, sort: '2', root: null }, { position: 7, sort: '2', root: null },
     { position: 1, sort: 'thread', root: '9007199254740993' }]);
 });

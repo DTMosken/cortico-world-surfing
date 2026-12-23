@@ -1,6 +1,7 @@
 import {readFileSync} from 'node:fs';
 import {expect, test} from 'vitest';
 import {SURFING_DEFAULTS} from '../src/config.ts';
+import {SnapshotCache} from '../src/snapshots.ts';
 import type {PublicResponse, ReadOperation} from '../src/network.ts';
 import {fixtureRenderer} from './browser-fixture.ts';
 import {visualOperation} from './visual-fixture.ts';
@@ -43,7 +44,13 @@ test('抖音原址刷新后读取第一页，续读按页面实际返回的游�
     return reply;
   };
   const result = await readDouyin(op);
-  expect(result.units).toEqual([{kind:'text',text:'读者：首条评论'},{kind:'text',text:'读者：第二批评论'}]);
+  const cache = new SnapshotCache();
+  const first = cache.read(cache.put(result, SURFING_DEFAULTS), result.key, SURFING_DEFAULTS);
+  expect(first.text).toContain('读者：首条评论');
+  expect(first.text).not.toContain('第二批评论');
+  const last = cache.read(first.nextCursor!, result.key, SURFING_DEFAULTS);
+  expect(last.text).toBe('视频评论：抖音\n\n读者：第二批评论');
+  expect(last.hasMore).toBe(false);
   expect(result.nextBatch).toBeUndefined();
 });
 
@@ -56,8 +63,14 @@ test('同一次匿名访问按评论 ID 合并跨批重复项，保留不同用�
   const seen = new Set<string>();
   const item = (cid: string) => ({cid,text:'同意',user:{nickname:'读者'}});
   const response = (ids: string[]) => Buffer.from(JSON.stringify({status_code:0,has_more:0,comments:ids.map(item)}));
-  expect(parseCommentBatch(response(['1']),0,seen).text).toBe('读者：同意');
-  expect(parseCommentBatch(response(['1','2']),5,seen).text).toBe('读者：同意');
+  expect(parseCommentBatch(response(['1']),0,seen).lines).toEqual(['读者：同意']);
+  expect(parseCommentBatch(response(['1','2']),5,seen).lines).toEqual(['读者：同意']);
+});
+
+test('无文字评论不占用去重 ID，保留表情与正文中的空行', () => {
+  const comments = [{cid:'1',text:''},{cid:'2',text:' \n '},{cid:'1',text:'🌌\n\n继续'}];
+  const response = Buffer.from(JSON.stringify({status_code:0,has_more:0,comments}));
+  expect(parseCommentBatch(response,0,new Set()).lines).toEqual(['用户：🌌\n\n继续']);
 });
 
 test('采集评论时同站跳到其他视频，结束等待原视频的评论', async () => {

@@ -125,11 +125,12 @@ B站；作者：示例UP主；时长：2:35
 抖音、小红书等笔记被识别为图文时，概览首行用“标题：”，清单不列字幕和画面。要看图文排版，传笔记链接给 `surfing_read_page`，用 `mode: "visual"` 截图。
 
 - `mode: "subtitles"` 读 B站字幕，`part` 是从 1 开始的分P序号，省略时按链接中的 `p` 或第1P。
-- `mode: "comments"` 读评论。B站、TikTok、抖音返回评论原文；B站可传 `sort: "time"` 看最新评论，或传 `replyTo` 读某条评论的回复，两者不同时传。抖音评论在本机 Headless Shell 中打开视频页读取，实测每次约 40 秒、下载约 30 MiB。
+- `mode: "comments"` 在 B站默认读热门主评论，传 `sort: "time"` 看最新评论。有回复的主评论带编号，如 `2回复 #20001`。传 `replyTo: "20001"` 读楼中楼，省略 `sort`。
+- TikTok 和抖音只列出有文字的评论，按“昵称：正文”显示。抖音评论在本机 Headless Shell 中打开视频页读取，实测每次约 40 秒、下载约 30 MiB。
 - YouTube 和其他视频页的 `comments` 返回页面截图，回执注明“此来源以页面截图查看评论”。翻屏、点按钮和续读截图里的文字，用回执的 `pageRef` 调 `surfing_read_page`，例如 `surfing_read_page({ pageRef, page: 2 })`、`surfing_read_page({ pageRef, buttonId: "B1" })`。截图不接受 `part`、`sort`、`replyTo`。
 - 文字评论读取失败时，回执会说明原因。需要查看页面时可用 `surfing_read_page` 的 `visual` 模式截图。
 
-概览、字幕和文字评论的回执带 `cursor` 时，沿用原 `video`、`mode`、`part`、`sort`、`replyTo` 加 `cursor` 续读。已缓存的文字直接返回，不再请求网站；需要下一批评论时，按第一次读到的视频请求，分享链接之后改指别的视频也不受影响。
+概览、字幕和文字评论的回执带 `cursor` 时，沿用原 `video`、`mode`、`part`、`sort`、`replyTo` 加 `cursor` 续读。评论按整条分页，只有单条评论超过一页容量时才分段。已缓存的文字直接返回，需要下一批评论时按第一次读到的视频请求，分享链接之后改指别的视频也不受影响。
 
 `surfing_read_page` 读 B站、YouTube、TikTok、抖音的视频链接时，`auto` 和 `text` 返回同样的概览，回执带 `pageRef`，续读用 `{ pageRef, cursor }`。这两种模式下传大于 1 的 `page` 报页码错误。要看网页截图，用 `visual` 或单独指定 `page`。
 
@@ -189,7 +190,7 @@ BV: BVxxxxxxxxxx；UP主：示例UP主
 P1：正片（cid: 10001）
 ```
 
-`mode: "comments"` 读评论原文、作者、发布时间、点赞数与评论 ID（`rpid`）：
+`mode: "comments"` 默认读热门主评论，保留置顶标记、作者和原文。点赞数和回复数为零时省略对应字段。
 
 ```js
 surfing_read_bili({ bvid: "BVxxxxxxxxxx", mode: "comments", sort: "hot" })
@@ -197,22 +198,21 @@ surfing_read_bili({ bvid: "BVxxxxxxxxxx", mode: "comments", sort: "hot" })
 
 ```text
 视频评论：“破防”是什么意思？
-BV: BVxxxxxxxxxx；热门评论；含楼中楼预览
+BV: BVxxxxxxxxxx；热门评论
 
-评论 rpid: 20001；作者：示例评论者；赞：12；楼中楼：1；2026-11-05T00:00:00.000Z
-我现在说破防，更多是在自嘲。
+示例评论者 12赞 1回复 #20001：我现在说破防，更多是在自嘲。
 
 续读 cursor: comments_demo_cursor
 ```
 
-- 评论默认按热门排序，`sort: "time"` 改为最新排序。
-- 主评论中包含平台返回的楼中楼预览；`surfing_read_bili({ bvid, mode: "comments", root: "20001" })` 继续读取该评论下的回复，此时忽略 `sort`。
+- `sort: "time"` 按最新排序，并显示评论发布的日期（北京时间）。
+- 有回复时，`#` 后的数字是主评论 ID。用 `surfing_read_bili({ bvid, mode: "comments", root: "20001" })` 读楼中楼，此时忽略 `sort`。
 - 返回 `cursor` 时，沿用原目标、`mode`、排序和 `root` 续读。先读完当前缓存内容，再按需请求平台后续批次；重放同一游标返回同一份已缓存材料。
 - `cid` 选择字幕分P，读简介或评论时忽略。`sort` 和 `root` 只用于评论。
 
 原 `surfing_read_bili_info`、`surfing_read_bili_comments` 已并入本工具，分别改传 `mode: "info"`、`mode: "comments"`。
 
-每批评论在调用时取得，平台排序与可见范围可能变化。回执中的楼中楼预览只覆盖平台返回的片段；评论区关闭、评论删除或平台拒绝匿名访问时返回具体原因。
+每批评论在调用时取得，平台排序与可见范围可能变化。评论区关闭、评论删除或平台拒绝匿名访问时返回具体原因。
 
 ## 站点搜索
 

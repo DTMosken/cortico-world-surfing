@@ -130,13 +130,13 @@ test('空简介明确说明为空', async () => {
   expect(body(await new BiliClient().readInfo(video, fixture))).toContain('简介为空');
 });
 
-test('评论保留置顶、原文、楼中楼预览和精确评论ID，续页使用平台位置', async () => {
+test('热门评论保留置顶、原文和可展开的精确 ID，不附带回复预览', async () => {
   const fixture = new PlatformFixture(); const client = new BiliClient();
   const first = await client.readComments(video, 0, fixture);
-  expect(body(first)).toContain('9007199254740993');
+  expect(body(first)).toContain('置顶 读者 12赞 2回复 #9007199254740993：置顶原文。');
   expect(body(first).match(/置顶原文/g)).toHaveLength(1);
-  expect(body(first)).toContain('评论原文。');
-  expect(body(first)).toContain('楼中楼预览。');
+  expect(body(first)).toContain('读者 12赞 2回复 #200：评论原文。');
+  expect(body(first)).not.toMatch(/楼中楼预览|2023-|rpid/);
   expect(first.nextBatch).toBe(7);
   const second = await client.readComments(video, first.nextBatch!, fixture);
   expect(body(second)).toContain('后续评论。');
@@ -144,13 +144,24 @@ test('评论保留置顶、原文、楼中楼预览和精确评论ID，续页使
   expect(fixture.commentRequests.map(request => request.position)).toEqual([0, 7]);
 });
 
-test('最新评论与楼中楼使用各自的排序和分页参数', async () => {
+test('零赞、无回复的主评论只保留作者和正文', async () => {
+  const fixture = new PlatformFixture();
+  fixture.commentsJson = {code: 0, data: {cursor: {is_end: true, mode: 3}, replies: [
+    {rpid_str: '101', like: 0, rcount: 0, member: {uname: '读者'}, content: {message: '第一行\n\n第二行'}},
+  ]}};
+  const result = await new BiliClient().readComments(video, 0, fixture);
+  expect(body(result).trim()).toBe('读者：第一行\n\n第二行');
+});
+
+test('最新评论显示北京时间日期，楼中楼只标主评和回复并使用独立分页', async () => {
   const fixture = new PlatformFixture(); const client = new BiliClient();
-  await client.readComments({ ...video, sort: 'time' }, 0, fixture);
+  const latest = await client.readComments({ ...video, sort: 'time' }, 0, fixture);
+  expect(body(latest)).toContain('读者 2023-11-15 12赞 2回复 #200：评论原文。');
   const thread = { ...video, root: '9007199254740993' };
   const first = await client.readComments(thread, 1, fixture);
-  expect(body(first)).toContain('置顶原文。');
-  expect(body(first)).toContain('楼中楼第1页。');
+  expect(body(first)).toContain('主评 读者 12赞：置顶原文。');
+  expect(body(first)).toContain('↳ 读者 12赞：楼中楼第1页。');
+  expect(body(first)).not.toMatch(/#|2023-/);
   expect(first.nextBatch).toBe(2);
   const second = await client.readComments(thread, 2, fixture);
   expect(body(second)).not.toContain('置顶原文。');

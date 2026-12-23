@@ -63,7 +63,7 @@ function options(args: Record<string, unknown>): VideoReadOptions {
     result.sort = args.sort;
   }
   if (args.replyTo !== undefined) {
-    if (typeof args.replyTo !== 'string' || !/^[1-9][0-9]{0,19}$/.test(args.replyTo)) throw invalid('replyTo 填评论回执中的评论 ID 字符串。');
+    if (typeof args.replyTo !== 'string' || !/^[1-9][0-9]{0,19}$/.test(args.replyTo)) throw invalid('replyTo 填主评论 # 后的数字字符串。');
     result.replyTo = args.replyTo;
   }
   return result;
