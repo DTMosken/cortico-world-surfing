@@ -75,7 +75,7 @@ export function biliCommentsKey(input: BiliCommentsInput): string {
   if (input.sort !== undefined && !['hot', 'time'].includes(input.sort))
     throw new ReadError('invalid_input', '评论排序为 hot 或 time。');
   if (input.root !== undefined && (typeof input.root !== 'string' || !/^[1-9][0-9]{0,19}$/.test(input.root)))
-    throw new ReadError('invalid_input', 'root 需为评论回执中的 rpid 字符串。');
+    throw new ReadError('invalid_input', 'root 填主评论 # 后的数字字符串。');
   const sort = input.root ? 'hot' : input.sort ?? 'hot';
   return 'comments:' + biliKey(input) + ':' + sort + ':' + (input.root ?? '');
 }
@@ -86,17 +86,26 @@ function count(value: unknown): number {
   return value;
 }
 
-function commentText(value: unknown, label: string): string {
+const commentDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' });
+
+function renderComment(value: unknown, prefix: string, input: BiliCommentsInput) {
   const comment = object(value);
   const rpid = comment.rpid_str ?? comment.rpid;
   if (!(typeof rpid === 'string' && /^[1-9][0-9]{0,19}$/.test(rpid))
     && !(typeof rpid === 'number' && Number.isSafeInteger(rpid) && rpid > 0))
     throw new ReadError('protocol_error', '平台返回的评论 ID 无效。');
-  const at = new Date(count(comment.ctime) * 1000);
-  if (!Number.isFinite(at.getTime())) throw new ReadError('protocol_error', '平台返回的评论时间无效。');
   const author = text(object(comment.member).uname).replace(/\s+/g, ' ');
-  return `${label} rpid: ${rpid}；作者：${author}；赞：${count(comment.like)}；楼中楼：${count(comment.rcount)}；${at.toISOString()}\n`
-    + text(object(comment.content).message) + '\n\n';
+  const likes = count(comment.like);
+  const replies = input.root ? 0 : count(comment.rcount);
+  const fields = [prefix + author];
+  if (!input.root && input.sort === 'time') {
+    const at = new Date(count(comment.ctime) * 1000);
+    if (!Number.isFinite(at.getTime())) throw new ReadError('protocol_error', '平台返回的评论时间无效。');
+    fields.push(commentDate.format(at));
+  }
+  if (likes) fields.push(`${likes}赞`);
+  if (replies) fields.push(`${replies}回复 #${rpid}`);
+  return { id: String(rpid), hasReplies: replies > 0, text: fields.join(' ') + '：' + text(object(comment.content).message) + '\n\n' };
 }
 
 function replies(value: unknown): unknown[] {
@@ -262,21 +271,18 @@ export class BiliClient {
     }
     const units: Unit[] = [];
     const seen = new Set<string>();
-    const append = (value: unknown, label: string, preview: boolean) => {
-      const comment = object(value);
-      const rendered = commentText(comment, label);
-      const id = String(comment.rpid_str ?? comment.rpid);
+    const append = (value: unknown, prefix: string) => {
+      const { id, text, hasReplies } = renderComment(value, prefix, input);
       if (seen.has(id)) return;
       seen.add(id);
-      units.push({ kind: 'text', text: rendered });
-      if (preview) for (const reply of replies(comment.replies ?? null)) append(reply, '楼中楼预览', false);
+      units.push({ kind: 'text', text, hasReplies });
     };
-    if (input.root && position === 1) append(data.root, '根评论', false);
+    if (input.root && position === 1) append(data.root, '主评 ');
     if (!input.root && position === 0) {
-      for (const pinned of replies(data.top_replies ?? null)) append(pinned, '置顶评论', true);
-      if (data.top) for (const pinned of Object.values(object(data.top))) if (pinned) append(pinned, '置顶评论', true);
+      for (const pinned of replies(data.top_replies ?? null)) append(pinned, '置顶 ');
+      if (data.top) for (const pinned of Object.values(object(data.top))) if (pinned) append(pinned, '置顶 ');
     }
-    for (const comment of comments) append(comment, input.root ? '楼中楼回复' : '评论', !input.root);
+    for (const comment of comments) append(comment, input.root ? '↳ ' : '');
     return { kind: 'bili-comments', key, source: `https://www.bilibili.com/video/${actualBvid}/`,
       title: text(metadata.title), scope: { bvid: actualBvid, aid: actualAid,
         sort: input.root ? 'thread' : (input.sort ?? 'hot'), ...(input.root ? { root: input.root, page: position } : {}) },

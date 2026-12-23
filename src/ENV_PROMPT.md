@@ -12,7 +12,7 @@
 - 看画面用 `mode: "frames"`，B站分P用链接里的 `p`。多帧按时间顺序拼图，每格标出实际秒数。
   - 看过程用 `startSec`、`endSec` 选片段，省略时看全片。默认在所选范围内均匀取 6 帧，用 `count` 可改为 1–8 帧。
   - 看细节用 `timesSec: [12.5]` 单看第 12.5 秒，或用 `timesSec: [3, 12.5, 18]` 对比多个时刻。此时不传 `startSec`、`endSec` 或 `count`。
-- 想弄懂大家在笑什么，试试 `mode: "comments"`。B站默认看热门评论，用 `sort: "time"` 看最新，或用 `replyTo` 传根评论 ID 字符串看楼中楼。
+- 想弄懂大家在笑什么，试试 `mode: "comments"`。B站默认看热门主评论，用 `sort: "time"` 看最新。要看楼中楼，把主评论 # 后的数字作为字符串传给 `replyTo`。
 - 概览、字幕和文字评论用原参数加 `cursor` 续读。清单写“评论（截图）”时，拿到截图后改用 `surfing_read_page` 继续操作。
 
 读网页和截图

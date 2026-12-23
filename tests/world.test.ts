@@ -60,12 +60,42 @@ test('短视频评论沿用参数加 cursor 取得下一批，重读同一游标
   try {
     const target = {video:'https://www.tiktok.com/@example/video/'+video, mode:'comments'};
     const first = await read(target);
-    expect(first.text.startsWith(`视频评论：TikTok\n链接：https://www.tiktok.com/@example/video/${video}\n\n用户：第一批`)).toBe(true);
+    expect(first.text.startsWith('视频评论：TikTok\n\n用户：第一批')).toBe(true);
+    expect(first.text).not.toContain('https://');
     const args = {...target,cursor:first.nextCursor};
     const second = await read(args);
     expect(second.text).toContain('第二批');
     expect(second.nextCursor).toBeUndefined();
     expect(await read(args)).toEqual(second);
+    expect(op.requests).toHaveLength(2);
+  } finally { await world.stop(); }
+});
+
+test('TikTok 全空批次可以续读，同批长评论按完整条目分页', async () => {
+  const id = '1234567890123456789';
+  const list = 'https://www.tiktok.com/api/comment/list/?aid=1988&aweme_id=' + id;
+  const first = '甲'.repeat(1100);
+  const last = '乙\n\n' + '🌌丙'.repeat(700);
+  const data = (texts: string[], more: number) => ({type:'application/json',body:JSON.stringify({
+    status_code:0, comments:texts.map(text => ({text})), has_more:more, cursor:20,
+  })});
+  const op = visualOperation({[list+'&cursor=0&count=20']:data(['', '  '],1),
+    [list+'&cursor=20&count=20']:data([first,'',last],0)});
+  class Client extends PublicClient { override operation() { return op; } }
+  const ctx = context(); ctx.cfg.reading.maxResponseEstimatedTokens = 1024;
+  const world = new SurfingWorld(ctx,new Client());
+  const tool = world.tools().find(x => x.name === 'surfing_read_video')!;
+  const read = async (cursor?:string) => result(await tool.handler({
+    video:'https://www.tiktok.com/@example/video/'+id, mode:'comments', cursor,
+  },{role:'test',log:{} as never}));
+  try {
+    const empty = await read();
+    expect(empty.content).toBe('本页没有文字评论。');
+    const one = await read(empty.nextCursor);
+    expect(one.content.trim()).toBe('用户：'+first);
+    const two = await read(one.nextCursor);
+    expect(two.content).toBe('用户：'+last);
+    expect(two.nextCursor).toBeUndefined();
     expect(op.requests).toHaveLength(2);
   } finally { await world.stop(); }
 });
@@ -321,6 +351,8 @@ test('长评论先读完缓存原文，再取得平台下一批；重放边界�
   const args = { bvid: 'BV1aa411a7aa', mode: 'comments' }; const call = { role: 'test', log: {} as never };
   try {
     let page = result(await tool.handler(args, call)); let firstBatch = page.content;
+    expect(firstBatch).toContain('置顶原文。');
+    expect(firstBatch).not.toContain('#200：');
     let boundary: string | undefined;
     while (page.nextCursor) {
       expect(page.failed).toBe(false);
@@ -330,7 +362,7 @@ test('长评论先读完缓存原文，再取得平台下一批；重放边界�
       if (fixture.commentRequests.length > 1) { boundary = cursor; break; }
       firstBatch += page.content;
     }
-    expect(firstBatch).toContain(fixture.commentBody); expect(firstBatch).toContain('楼中楼预览。');
+    expect(firstBatch).toContain(fixture.commentBody); expect(firstBatch).not.toContain('楼中楼预览');
     expect(page.content).toContain('后续评论。'); expect(page.nextCursor).toBeUndefined();
     expect(fixture.commentRequests.map(request => request.position)).toEqual([0, 7]);
     fixture.offline = true;

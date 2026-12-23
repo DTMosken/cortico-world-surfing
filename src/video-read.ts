@@ -63,7 +63,7 @@ function options(args: Record<string, unknown>): VideoReadOptions {
     result.sort = args.sort;
   }
   if (args.replyTo !== undefined) {
-    if (typeof args.replyTo !== 'string' || !/^[1-9][0-9]{0,19}$/.test(args.replyTo)) throw invalid('replyTo 填评论回执中的评论 ID 字符串。');
+    if (typeof args.replyTo !== 'string' || !/^[1-9][0-9]{0,19}$/.test(args.replyTo)) throw invalid('replyTo 填主评论 # 后的数字字符串。');
     result.replyTo = args.replyTo;
   }
   return result;
@@ -83,6 +83,7 @@ export function readVideo(args: Record<string, unknown>, context: VideoCallConte
     throw invalid('startSec、endSec、timesSec、count 仅用于 frames。');
   const chosen = options(args);
   const given = Object.keys(chosen) as (keyof VideoReadOptions)[];
+  if (mode === 'comments' && chosen.replyTo) delete chosen.sort;
   const key = 'video:' + JSON.stringify([URL.canParse(input) ? validatePublicUrl(input).href : input, mode,
     chosen.part ?? null, chosen.sort ?? null, chosen.replyTo ?? null]);
   if (mode === 'overview' && given.length) throw invalid(`overview 不接受 ${given.join('、')}。`);

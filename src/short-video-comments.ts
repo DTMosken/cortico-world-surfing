@@ -9,9 +9,9 @@ const douyin = {site:'抖音', origin:'https://www.douyin.com', video:new RegExp
   alternateOrigin:'https://www-hj.douyin.com', ignore:['/aweme/v1/web/aweme/related/'], container:'[data-e2e="comment-list"]', item:'[data-e2e="comment-item"]'} as const;
 type Rule = typeof tiktok | typeof douyin;
 type ShortVideo<R extends Rule = Rule> = R & {id:string};
-interface CommentBatch { text: string; next?: number }
+interface CommentBatch { lines: string[]; next?: number }
 /** `incomplete`: the page stopped loading comments before the site reported the last batch. */
-interface VideoComments { batches: string[]; next?: number; incomplete?: boolean }
+interface VideoComments { batches: string[][]; next?: number; incomplete?: boolean }
 
 function videoPage<R extends Rule>(rule: R, url: URL): ShortVideo<R> | undefined {
   const match = url.origin === rule.origin && rule.video.exec(url.pathname);
@@ -67,7 +67,7 @@ export const tiktokVideo: VideoSource = {
   },
   texts: {comments: {options: [], async read(target, _options, position = 0, {operation}) {
     const batch = parseCommentBatch(await tiktokList(videoPage(tiktok, new URL(target.url))!, position, operation), position);
-    return commentMaterial(target, {batches: batch.text ? [batch.text] : [], next: batch.next});
+    return commentMaterial(target, {batches: [batch.lines], next: batch.next});
   }}},
 };
 export const douyinVideo: VideoSource = {
@@ -95,12 +95,15 @@ export const douyinVideo: VideoSource = {
   }))}},
 };
 
-/** Each batch is one unit. */
 function commentMaterial(target: VideoTarget, comments: VideoComments): Material {
-  const texts = comments.batches.length ? comments.batches : ['本页未返回评论。'];
+  const units: Material['units'] = comments.batches.flatMap(batch => batch.map((line, index) => {
+    const batchEnd = index === batch.length - 1;
+    return {kind:'text' as const, text:batchEnd ? line : line + '\n\n', batchEnd};
+  }));
+  if (!units.length) units.push({kind:'text', text:'本页没有文字评论。'});
   return {kind:'video', key:'comments:' + target.url, source:target.url, title:target.source.site + ' 视频评论',
-    header:[`视频评论：${target.source.site}`, `链接：${target.url}`], scope:{kind:'video-comments', incomplete:!!comments.incomplete},
-    units:texts.map(text => ({kind:'text', text})), nextBatch:comments.next};
+    header:[`视频评论：${target.source.site}`], scope:{kind:'video-comments', incomplete:!!comments.incomplete},
+    units, nextBatch:comments.next};
 }
 
 export function parseCommentBatch(body: Buffer, position: number, seen?: Set<string>): CommentBatch {
@@ -116,13 +119,14 @@ export function parseCommentBatch(body: Buffer, position: number, seen?: Set<str
   const lines: string[] = [];
   for (const item of data.comments) {
     if (!item || typeof item.text !== 'string') throw new ReadError('protocol_error','评论格式发生变化。');
+    if (!item.text.trim()) continue;
     if (seen && typeof item.cid === 'string') {
       if (seen.has(item.cid)) continue;
       seen.add(item.cid);
     }
-    lines.push(`${item.user?.nickname || '用户'}：${item.text || '（无文字）'}`);
+    lines.push(`${item.user?.nickname || '用户'}：${item.text}`);
   }
-  return {text: lines.join('\n\n'), next: more ? data.cursor : undefined};
+  return {lines, next: more ? data.cursor : undefined};
 }
 
 async function tiktokList(video: ShortVideo<typeof tiktok>, cursor: number, operation: ReadOperation) {
@@ -154,7 +158,7 @@ async function douyinComments(page: Page, video: ShortVideo<typeof douyin>, reve
     responses.set(Number(url.searchParams.get('cursor') ?? 0), reply);
   }
   page.on('response', remember);
-  const batches: string[] = [];
+  const batches: string[][] = [];
   const seen = new Set<string>();
   let position = 0;
   try {
@@ -173,7 +177,7 @@ async function douyinComments(page: Page, video: ShortVideo<typeof douyin>, reve
       }
       if (reply.status() !== 200) throw new ReadError('content_unavailable','抖音未提供公开评论。');
       const batch = parseCommentBatch(await reply.body(), position, seen);
-      if (batch.text) batches.push(batch.text);
+      if (batch.lines.length) batches.push(batch.lines);
       if (!reveal || batch.next === undefined) return {batches};
       position = batch.next;
     }

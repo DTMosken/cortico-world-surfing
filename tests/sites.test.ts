@@ -92,9 +92,9 @@ test('B站候选的 BV号可用于 surfing_read_bili 的三种 mode，字幕为�
   const info = await call('surfing_read_bili', { bvid, mode: 'info' });
   expect(info.text).toContain('视频简介：竞赛介绍'); expect(info.text).toContain('cid: 201');
   const comments = await call('surfing_read_bili', { bvid, mode: 'comments', sort: 'time' });
-  expect(comments.text).toContain('最新评论'); expect(comments.text).toContain('楼中楼预览。');
+  expect(comments.text).toContain('最新评论'); expect(comments.text).not.toContain('楼中楼预览');
   const thread = await call('surfing_read_bili', { bvid, mode: 'comments', root: '123' });
-  expect(thread.text).toContain('根评论 rpid: 123'); expect(thread.text).toContain('楼中楼第1页。');
+  expect(thread.text).toContain('#123 的回复'); expect(thread.text).toContain('楼中楼第1页。');
   expect(fixture.commentRequests.map(request => request.sort)).toEqual(['2', 'thread']);
   await world.stop();
 });

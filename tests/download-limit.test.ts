@@ -240,12 +240,12 @@ test('抖音弹窗和分享链接读评论时打开规范视频链接', async ()
   const list = 'https://www.douyin.com/aweme/v1/web/comment/list/?aweme_id=1234567890123456789&cursor=0';
   const client = new LimitClient(pages({
     [douyin]: { type: 'text/html', body: `<div data-e2e="comment-list"></div><script>fetch('${list}')</script>` },
-    [list]: { type: 'application/json', body: JSON.stringify({ status_code: 0, comments: [{ text: '规范页评论', user: { nickname: '读者' } }], cursor: 0, has_more: 0 }) },
+    [list]: { type: 'application/json', body: JSON.stringify({ status_code: 0, comments: [{ text: '' }, { text: '规范页评论', user: { nickname: '读者' } }], cursor: 0, has_more: 0 }) },
   }));
   const read = world(client);
   for (const video of ['https://www.douyin.com/jingxuan?modal_id=1234567890123456789', 'https://www.iesdouyin.com/share/video/1234567890123456789/']) {
     const result = await read('surfing_read_video', { video, mode: 'comments' });
-    expect(result.text).toContain(`链接：${douyin}`); expect(result.text).toContain('规范页评论');
+    expect(result.text).toBe('视频评论：抖音\n\n读者：规范页评论');
   }
   expect(client.log.map(entry => entry.url).filter(url => !url.startsWith(douyin))).toEqual([list, list]);
 });

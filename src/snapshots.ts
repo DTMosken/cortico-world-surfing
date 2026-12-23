@@ -9,7 +9,7 @@ import type { VisualState } from './visual-page.ts';
 export type RecordValue = Record<string, string | number | boolean>;
 /** Link marker bounds use Unicode code points within the text unit. */
 export interface LinkSpan { id: string; from: number; to: number }
-export type Unit = { kind: 'text'; text: string; links?: LinkSpan[]; startSec?: number; endSec?: number }
+export type Unit = { kind: 'text'; text: string; links?: LinkSpan[]; startSec?: number; endSec?: number; batchEnd?: boolean; hasReplies?: boolean }
   | { kind: 'part' | 'result'; value: RecordValue };
 export interface TiebaPost { forum: string; title: string; summary: string; url: string }
 /** Unseen posts of the fetched upstream page plus the position for the next one. */
@@ -68,8 +68,8 @@ function kindHeader(material: Material, pageRef: string): string[] {
   if (material.kind === 'bili') header.push(`P${scope.page}：${line(scope.part)}；UP主：${line(scope.author)}；${scope.isAi ? 'AI' : '人工'}字幕（${line(scope.language)}）`);
   if (material.kind === 'bili-info') header.push(`BV: ${scope.bvid}；UP主：${line(scope.author)}`);
   if (material.kind === 'bili-comments') header.push(`BV: ${scope.bvid}；${scope.root
-    ? `根评论 rpid: ${scope.root}；楼中楼第${scope.page}页`
-    : `${scope.sort === 'time' ? '最新' : '热门'}评论；含楼中楼预览`}`);
+    ? `#${scope.root} 的回复（第${scope.page}页）`
+    : `${scope.sort === 'time' ? '最新' : '热门'}评论`}`);
   return header;
 }
 
@@ -171,15 +171,24 @@ export class SnapshotCache {
     if (material.kind === 'bili-comments' && !material.units.length && !material.sourceTruncated)
       content = '本次未取得可读取的评论。';
     let failure: string | undefined;
+    let showReplies = false;
     const current = { ...start };
     const hasMore = () => current.unit < material.units.length
       || (material.kind !== 'site-search' && material.nextBatch !== undefined && !material.sourceTruncated);
     const finish = () => {
-      const footer = [...notices, ...(!hasMore() && scope.kind === 'video-comments' && scope.incomplete ? ['读取状态：匿名页面未加载更多评论。'] : []), ...(hasMore() ? [...(material.kind === 'site-search' && !material.links ? [pageRef] : []), `续读 cursor: ${this.encode(current)}`] : [])];
+      const footer = [...notices];
+      if (showReplies) footer.push('可读取：\n- 楼中楼（文字）：surfing_read_video，mode: comments，replyTo 填主评论 # 后的数字字符串');
+      if (hasMore()) {
+        if (material.kind === 'site-search' && !material.links) footer.push(pageRef);
+        footer.push(`续读 cursor: ${this.encode(current)}`);
+      } else if (scope.kind === 'video-comments' && scope.incomplete) {
+        footer.push('读取状态：匿名页面未加载更多评论。');
+      }
       const title = failure ? '[tool failed] ' + failure : header.join('\n');
       return (title ? title + '\n\n' : '') + content + (footer.length ? '\n\n' + footer.join('\n') : '');
     };
     const cap = config.reading.maxResponseEstimatedTokens;
+    const comments = material.kind === 'bili-comments' || scope.kind === 'video-comments';
     if (estimateTokens(finish()) > cap) throw new ReadError('source_limit', '来源信息超过返回上限，无法生成完整回执。');
     while (current.unit < material.units.length) {
       const unit = material.units[current.unit];
@@ -201,6 +210,26 @@ export class SnapshotCache {
       const previous = content;
       const previousOffset = current.offset;
       const previousUnit = current.unit;
+      // Completing the last comment may also remove the cursor from the receipt.
+      if (comments) {
+        const previousHint = showReplies;
+        if (unit.hasReplies && !previousOffset) showReplies = true;
+        content += chars.slice(previousOffset).join('');
+        current.unit++;
+        current.offset = 0;
+        if (estimateTokens(finish()) <= cap) {
+          if (unit.batchEnd) break;
+          continue;
+        }
+        content = previous;
+        current.unit = previousUnit;
+        current.offset = previousOffset;
+        if (previous) {
+          showReplies = previousHint;
+          break;
+        }
+        // Only a comment too long for an empty page needs a character offset.
+      }
       let low = 0, high = Math.min(chars.length - previousOffset, cap * 4);
       while (low < high) {
         const middle = Math.ceil((low + high) / 2);
@@ -232,7 +261,7 @@ export class SnapshotCache {
       if (current.offset === chars.length) {
         current.unit++;
         current.offset = 0;
-        if (scope.kind === 'video-comments') break;
+        if (unit.batchEnd) break;
       } else break;
     }
     const text = finish();
